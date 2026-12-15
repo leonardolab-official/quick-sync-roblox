@@ -647,6 +647,9 @@ local function stepBotDecision(
 end
 
 function BotRunnerService.step(dt: number, phase: string)
+	if next(agentsByUserId) == nil then
+		return
+	end
 	local t0 = os.clock()
 	local level = currentLevelRef
 	if not level then
@@ -745,7 +748,17 @@ function BotRunnerService.step(dt: number, phase: string)
 				end
 			end
 
-			if VisionMath.circleHitsAny(curX, curZ, GameConfig.PlayerRadius * 0.85, solids) then
+			if
+				VisionMath.isBlocked(
+					curX,
+					curZ,
+					GameConfig.PlayerRadius * 0.85,
+					solids,
+					GameConfig.FloorWidth,
+					GameConfig.FloorHeight,
+					ez
+				)
+			then
 				curX, curZ = VisionMath.nearestFreePoint(
 					solids,
 					curX,

@@ -661,6 +661,7 @@ function ObjectiveService.stepRacers(dt: number, matchClockSec: number)
 						+ GameConfig.AntiCheatFlatBufferStuds
 					local outOfBounds = pos.X < 0.2
 						or pos.X > GameConfig.FloorWidth - 0.2
+						or pos.Z < -0.5
 						or pos.Z > GameConfig.FloorHeight - 0.2
 
 					if auditDist > maxAllowed or outOfBounds then

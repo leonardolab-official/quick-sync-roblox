@@ -145,7 +145,12 @@ end
 	Normalizes proportions & limb meshes for fair 3.4-stud desk stealth, filters oversized wings/back items,
 	and equips the color-coded Office Lanyard + Tie for the active shift.
 ]]
-function AvatarDressService.applyRaceDressCode(player: Player, seatSlot: number, tieHex: string?)
+function AvatarDressService.applyRaceDressCode(
+	player: Player,
+	seatSlot: number,
+	tieHex: string?,
+	onRigRebuilt: (() -> ())?
+)
 	local character = player.Character
 	if not character then
 		return
@@ -155,47 +160,88 @@ function AvatarDressService.applyRaceDressCode(player: Player, seatSlot: number,
 		return
 	end
 
-	-- 1. Normalize HumanoidDescription scales & enforce standard Blocky R15 limbs (0)
-	pcall(function()
-		local desc = hum:GetAppliedDescription()
-		desc.BodyTypeScale = 0
-		desc.ProportionScale = 0
-		desc.HeightScale = 1.0
-		desc.WidthScale = 1.0
-		desc.DepthScale = 1.0
-		desc.HeadScale = 1.0
-		desc.Torso = 0
-		desc.LeftArm = 0
-		desc.RightArm = 0
-		desc.LeftLeg = 0
-		desc.RightLeg = 0
-		hum:ApplyDescriptionReset(desc)
-	end)
+	local racerColor = GameConfig.RacerColors[((seatSlot - 1) % #GameConfig.RacerColors) + 1]
+	local tieColor = Color3.fromHex(tieHex or "#1A3A6B")
 
-	applyPlayerCollisionAndNoJump(character)
+	local function dressCurrentRig(targetChar: Model)
+		applyPlayerCollisionAndNoJump(targetChar)
 
-	-- 2. Hide oversized back/wing/aura accessories during the race (Audit Fix B2)
-	local hidden: { BasePart } = {}
-	for _, child in ipairs(character:GetChildren()) do
-		if child:IsA("Accessory") then
-			local handle = child:FindFirstChild("Handle")
-			if handle and handle:IsA("BasePart") then
-				local tooBig = handle.Size.Magnitude > MAX_RACE_ACCESSORY_DIAG
-				local disallowedType = not ALLOWED_ACCESSORY_TYPES[child.AccessoryType]
-				if (tooBig or disallowedType) and handle.Transparency < 1 then
-					handle:SetAttribute("QS_OrigTransparency", handle.Transparency)
-					handle.Transparency = 1
-					table.insert(hidden, handle)
+		-- Hide oversized back/wing/aura accessories during the race (Audit Fix B2)
+		local hidden: { BasePart } = {}
+		for _, child in ipairs(targetChar:GetChildren()) do
+			if child:IsA("Accessory") then
+				local handle = child:FindFirstChild("Handle")
+				if handle and handle:IsA("BasePart") then
+					local tooBig = handle.Size.Magnitude > MAX_RACE_ACCESSORY_DIAG
+					local disallowedType = not ALLOWED_ACCESSORY_TYPES[child.AccessoryType]
+					if (tooBig or disallowedType) and handle.Transparency < 1 then
+						handle:SetAttribute("QS_OrigTransparency", handle.Transparency)
+						handle.Transparency = 1
+						table.insert(hidden, handle)
+					end
 				end
 			end
 		end
-	end
-	hiddenAccessoryHandles[player] = hidden
+		hiddenAccessoryHandles[player] = hidden
 
-	-- 3. Attach Color-Coded Employee Lanyard + Tie
-	local racerColor = GameConfig.RacerColors[((seatSlot - 1) % #GameConfig.RacerColors) + 1]
-	local tieColor = Color3.fromHex(tieHex or "#1A3A6B")
-	attachOfficeLanyardAndTie(character, racerColor, tieColor)
+		-- Attach Color-Coded Employee Lanyard + Tie
+		attachOfficeLanyardAndTie(targetChar, racerColor, tieColor)
+	end
+
+	-- Apply immediately with zero yield so Heartbeat & SeatedIntro anchoring never stall
+	dressCurrentRig(character)
+
+	-- Normalize non-standard R15 scales/meshes asynchronously for real accounts (UserId > 0)
+	if player.UserId > 0 then
+		task.spawn(function()
+			if player.Character ~= character or not character.Parent or not hum.Parent then
+				return
+			end
+			local okDesc, desc = pcall(function()
+				return hum:GetAppliedDescription()
+			end)
+			if not okDesc or not desc then
+				return
+			end
+			local needsReset = desc.BodyTypeScale ~= 0
+				or desc.ProportionScale ~= 0
+				or math.abs(desc.HeightScale - 1.0) > 0.01
+				or math.abs(desc.WidthScale - 1.0) > 0.01
+				or math.abs(desc.DepthScale - 1.0) > 0.01
+				or math.abs(desc.HeadScale - 1.0) > 0.01
+				or desc.Torso ~= 0
+				or desc.LeftArm ~= 0
+				or desc.RightArm ~= 0
+				or desc.LeftLeg ~= 0
+				or desc.RightLeg ~= 0
+
+			if not needsReset then
+				return
+			end
+
+			pcall(function()
+				desc.BodyTypeScale = 0
+				desc.ProportionScale = 0
+				desc.HeightScale = 1.0
+				desc.WidthScale = 1.0
+				desc.DepthScale = 1.0
+				desc.HeadScale = 1.0
+				desc.Torso = 0
+				desc.LeftArm = 0
+				desc.RightArm = 0
+				desc.LeftLeg = 0
+				desc.RightLeg = 0
+				hum:ApplyDescriptionReset(desc)
+			end)
+
+			if player.Character == character and character.Parent then
+				dressCurrentRig(character)
+				if onRigRebuilt then
+					onRigRebuilt()
+				end
+			end
+		end)
+	end
 end
 
 function AvatarDressService.restoreLobbyAppearance(player: Player)

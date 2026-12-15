@@ -436,7 +436,7 @@ function AIService.getActiveBearThreats(): { BearThreatSnapshot }
 	local dark = SabotageService.isLightsOut()
 	for _, a in ipairs(actors) do
 		if a.present and a.role ~= "trainer" then
-			local vr = if dark then a.spec.viewRange * GameConfig.BlackoutNpcVisionMultiplier else a.spec.viewRange
+			local vr = if dark then a.spec.visionRange * GameConfig.BlackoutVisionMultiplier else a.spec.visionRange
 			table.insert(list, {
 				id = a.id,
 				role = a.role,
@@ -444,7 +444,7 @@ function AIService.getActiveBearThreats(): { BearThreatSnapshot }
 				z = a.z,
 				angle = a.angle,
 				viewRange = vr,
-				halfFovRad = math.rad(a.spec.fovDeg * 0.5),
+				halfFovRad = a.spec.fov,
 				state = a.state,
 			})
 		end
