@@ -57,7 +57,7 @@
       "$ignoreUnknownInstances": true,
       "$properties": {
         "RespectFilteringEnabled": true,
-        "AmbientReverb": "CarpetedHallway",
+        "AmbientReverb": "CarpettedHallway",
         "DistanceFactor": 3.33,
         "DopplerScale": 1.0,
         "RolloffScale": 1.0
