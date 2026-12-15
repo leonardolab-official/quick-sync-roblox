@@ -183,12 +183,28 @@ local function rollVoteOptions()
 	updateVotePadDisplays()
 end
 
+local function isCharacterReady(player: Player): boolean
+	local char = player.Character
+	if not char or not char.Parent then
+		return false
+	end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	return (hrp ~= nil and hrp:IsA("BasePart") and hum ~= nil and hum.Health > 0)
+end
+
 local function selectActiveRacers(): { Player }
 	local allPlayers = Players:GetPlayers()
+	local readyPlayers: { Player } = {}
 	local priority: { Player } = {}
 	local regular: { Player } = {}
 
 	for _, p in ipairs(allPlayers) do
+		if not isCharacterReady(p) then
+			continue
+		end
+		table.insert(readyPlayers, p)
+
 		-- Check if AFK benched player moved recently
 		if afkBenchedUsers[p.UserId] then
 			local hrp = if p.Character then p.Character:FindFirstChild("HumanoidRootPart") else nil
@@ -227,10 +243,10 @@ local function selectActiveRacers(): { Player }
 		end
 	end
 
-	-- Fallback if everyone was flagged AFK
-	if #chosen == 0 and #allPlayers > 0 then
-		table.insert(chosen, allPlayers[1])
-		chosenSet[allPlayers[1].UserId] = true
+	-- Fallback if everyone ready was flagged AFK
+	if #chosen == 0 and #readyPlayers > 0 then
+		table.insert(chosen, readyPlayers[1])
+		chosenSet[readyPlayers[1].UserId] = true
 	end
 
 	-- Anyone online who didn't get one of the 8 seats gets priority for the very next shift!
@@ -244,13 +260,14 @@ local function selectActiveRacers(): { Player }
 	return chosen
 end
 
-local function startShift(isSoloTrial: boolean)
+local function startShift(_isSoloTrial: boolean)
 	local racersToSeat = selectActiveRacers()
 	local botSeeds = BotRunnerService.prepareShiftBotSeeds(#racersToSeat, currentLevel)
 	local totalRacers = #racersToSeat + #botSeeds
 	if totalRacers == 0 then
+		-- Wait briefly if a human player is connected in Studio/Server whose Character is still spawning!
 		phase = "Intermission"
-		phaseTimer = 5.0
+		phaseTimer = if #Players:GetPlayers() > 0 then 0.5 else 5.0
 		return
 	end
 
@@ -260,13 +277,13 @@ local function startShift(isSoloTrial: boolean)
 		currentMutator = LevelsConfig.Mutators[hostMutId]
 	end
 
-	local effectiveSolo = isSoloTrial and (totalRacers == 1)
 	currentMatchSessionId = TelemetryService.newMatchSessionId()
 	matchClockSec = 0.0
 	lastElevatorLeft = nil
 	overtimeWarnTriggered = false
 	soloHandoffLeft = nil
-	phase = if effectiveSolo then "SoloTrial" else "SeatedIntro"
+	-- Always run the 3s 17:59:57 SeatedIntro so SoloTrial & Multiplayer both get the desk zoom-in & 18:00 whistle!
+	phase = "SeatedIntro"
 	phaseTimer = GameConfig.SeatedIntroSec
 
 	SabotageService.resetForShift(currentLevel, currentMutator, totalRacers)
@@ -277,10 +294,19 @@ local function startShift(isSoloTrial: boolean)
 
 	for _, entry in pairs(entries) do
 		if entry.player then
-			local tieHex = DataService.getEquippedTieHex(entry.player)
-			AvatarDressService.applyRaceDressCode(entry.player, entry.seatId, tieHex)
-			DataService.advanceOnboarding(entry.player, 2, "StartedFirstShift")
-			TelemetryService.logShiftFunnelStep(entry.player, currentMatchSessionId, 1, "ShiftStarted", {
+			local p = entry.player
+			local tieHex = DataService.getEquippedTieHex(p)
+			AvatarDressService.applyRaceDressCode(p, entry.seatId, tieHex, function()
+				local liveEntry = ObjectiveService.getRacer(p)
+				if liveEntry and not liveEntry.escaped then
+					if liveEntry.seatedIntroLeft > 0 or liveEntry.detentionPhase == "deskLecture" then
+						ObjectiveService.teleportRacer(liveEntry, liveEntry.seatX, 3.0, liveEntry.seatZ, liveEntry.seatYaw)
+					end
+					ObjectiveService.recomputeMobility(liveEntry)
+				end
+			end)
+			DataService.advanceOnboarding(p, 2, "StartedFirstShift")
+			TelemetryService.logShiftFunnelStep(p, currentMatchSessionId, 1, "ShiftStarted", {
 				[Enum.AnalyticsCustomFieldKeys.CustomField01] = currentLevel.id,
 				[Enum.AnalyticsCustomFieldKeys.CustomField02] = currentMutator.id,
 			})
@@ -556,16 +582,41 @@ function MatchManager.init()
 		end
 	end)
 
-	-- Mid-Round Joiner Handling (Audit Fix C1 & C4)
-	Players.PlayerAdded:Connect(function(player)
-		player.CharacterAdded:Connect(function()
-			task.wait(0.15)
-			if ObjectiveService.getRacer(player) == nil then
-				teleportPlayerToLobby(player, #Players:GetPlayers())
-			end
-		end)
+	-- Startup & Mid-Round Joiner Handling (covers Studio Play F5 pre-existing LocalPlayer + live joiners!)
+	local function handleCharacterSpawned(player: Player)
+		task.wait(0.15)
+		if not player.Parent then
+			return
+		end
+		local activeEntry = ObjectiveService.getRacer(player)
+		if activeEntry and not activeEntry.escaped then
+			local scootZ = if activeEntry.seatedIntroLeft > 0 or activeEntry.detentionPhase == "deskLecture"
+				then activeEntry.seatZ
+				else (if activeEntry.seatYaw == math.pi then activeEntry.seatZ - 1.2 else activeEntry.seatZ + 1.2)
+			ObjectiveService.teleportRacer(activeEntry, activeEntry.seatX, 3.0, scootZ, activeEntry.seatYaw)
+			ObjectiveService.recomputeMobility(activeEntry)
+			local tieHex = DataService.getEquippedTieHex(player)
+			AvatarDressService.applyRaceDressCode(player, activeEntry.seatId, tieHex, function()
+				local liveEntry = ObjectiveService.getRacer(player)
+				if liveEntry and not liveEntry.escaped then
+					ObjectiveService.recomputeMobility(liveEntry)
+				end
+			end)
+		else
+			local idx = table.find(Players:GetPlayers(), player) or #Players:GetPlayers()
+			teleportPlayerToLobby(player, math.max(1, idx))
+		end
+	end
 
-		task.delay(0.6, function()
+	local function setupPlayer(player: Player)
+		player.CharacterAdded:Connect(function()
+			handleCharacterSpawned(player)
+		end)
+		if player.Character then
+			task.spawn(handleCharacterSpawned, player)
+		end
+
+		task.delay(0.5, function()
 			if not player.Parent then
 				return
 			end
@@ -582,11 +633,16 @@ function MatchManager.init()
 					actorUserId = 0,
 					bucksAwarded = 0,
 				})
-			elseif phase == "Racing" or phase == "SeatedIntro" then
+			elseif (phase == "Racing" or phase == "SeatedIntro") and ObjectiveService.getRacer(player) == nil then
 				prioritySpectatorQueue[player.UserId] = true
 			end
 		end)
-	end)
+	end
+
+	Players.PlayerAdded:Connect(setupPlayer)
+	for _, existingPlayer in ipairs(Players:GetPlayers()) do
+		setupPlayer(existingPlayer)
+	end
 
 	-- Clean Mid-Round Disconnect Handling + Detention-Quit KPI Telemetry (Audit Fix C1)
 	Players.PlayerRemoving:Connect(function(player)

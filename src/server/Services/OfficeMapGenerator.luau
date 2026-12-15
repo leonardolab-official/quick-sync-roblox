@@ -153,6 +153,15 @@ local function buildPickupMesh(parent: Instance, node: PropsConfig.PickupNodeSpe
 end
 
 function OfficeMapGenerator.build(targetWorkspace: Workspace, grayboxOnly: boolean?): (Folder, Folder)
+	local defaultBaseplate = targetWorkspace:FindFirstChild("Baseplate")
+	if defaultBaseplate and defaultBaseplate:IsA("BasePart") then
+		defaultBaseplate:Destroy()
+	end
+	local defaultSpawn = targetWorkspace:FindFirstChild("SpawnLocation")
+	if defaultSpawn and defaultSpawn:IsA("SpawnLocation") then
+		defaultSpawn:Destroy()
+	end
+
 	local existingMap = targetWorkspace:FindFirstChild("OfficeMap")
 	if existingMap then
 		existingMap:Destroy()
