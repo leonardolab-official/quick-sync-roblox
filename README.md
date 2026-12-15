@@ -70,7 +70,7 @@ quick-sync-roblox/
 ## Quick Start in Roblox Studio
 
 ### Option A: Rojo Sync (Full Playable Multiplayer Experience)
-1. Install [Rojo](https://rojo.space/) (`rokit install` or `aftman install`) and the Roblox Studio Rojo Plugin.
+1. Install [Rojo v7.7.1+](https://rojo.space/) (`rokit install` or `aftman install` — verify `rojo --version` prints `7.7.1` to match the Creator Store Rojo Studio Plugin).
 2. Start the Rojo dev server from this folder:
    ```bash
    rojo serve default.project.json
