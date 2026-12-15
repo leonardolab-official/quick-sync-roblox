@@ -1,0 +1,500 @@
+--!strict
+--[[
+	NpcClientRenderer.luau
+	Unpacks 15Hz 10-byte `buffer` snapshots from AIService, smoothly interpolates
+	all Blocky Office Bear rigs + Ambient Colleagues + Break Room Training Bear at display FPS,
+	updates `!` / `?` badges and Win95 Clippy Speech Balloons, and renders thrown
+	projectile arcs, WC water puddles, coffee spills, and sound ripple rings!
+]]
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local BearModelFactory = require(Shared.Core.BearModelFactory)
+local CastConfig = require(Shared.Config.CastConfig)
+local GameConfig = require(Shared.Config.GameConfig)
+local Localization = require(Shared.Core.Localization)
+local OfficeLayoutConfig = require(Shared.Config.OfficeLayoutConfig)
+local Remotes = require(Shared.Core.Remotes)
+local VisionMath = require(Shared.Core.VisionMath)
+
+local AudioLightingController = require(script.Parent.AudioLightingController)
+local ClientState = require(script.Parent.ClientState)
+
+local LocalPlayer = Players.LocalPlayer
+
+type ActiveSpeech = {
+	text: string,
+	left: number,
+	total: number,
+}
+
+type FlyingProjVisual = {
+	part: Part,
+	sx: number,
+	sz: number,
+	tx: number,
+	tz: number,
+	elapsed: number,
+	dur: number,
+}
+
+type RippleVisual = {
+	part: Part,
+	x: number,
+	z: number,
+	maxRadius: number,
+	elapsed: number,
+	dur: number,
+}
+
+local NpcClientRenderer = {}
+
+local rigsByNumId: { [number]: BearModelFactory.BearRig } = {}
+local prevBadgeByNumId: { [number]: number } = {} -- 0=none, 1=suspicious, 2=alert
+local speechByActorId: { [string]: ActiveSpeech } = {}
+local flyingProjectiles: { FlyingProjVisual } = {}
+local activeRipples: { RippleVisual } = {}
+local spillPartsPool: { Part } = {}
+
+local npcFolder: Folder
+local fxFolder: Folder
+local waterPuddlePart: Part
+
+local function ensureContainers()
+	npcFolder = Instance.new("Folder")
+	npcFolder.Name = "QS_ClientBears"
+	npcFolder.Parent = workspace
+
+	fxFolder = Instance.new("Folder")
+	fxFolder.Name = "QS_ClientVFX"
+	fxFolder.Parent = workspace
+
+	waterPuddlePart = Instance.new("Part")
+	waterPuddlePart.Name = "WcFloodPuddle"
+	waterPuddlePart.Shape = Enum.PartType.Cylinder
+	waterPuddlePart.Anchored = true
+	waterPuddlePart.CanCollide = false
+	waterPuddlePart.CanQuery = false
+	waterPuddlePart.CanTouch = false
+	waterPuddlePart.CastShadow = false
+	waterPuddlePart.Material = Enum.Material.Neon
+	waterPuddlePart.Color = Color3.fromHex("#5EC8FF")
+	waterPuddlePart.Transparency = 1
+	waterPuddlePart.Size = Vector3.new(0.08, 1, 1)
+	waterPuddlePart.Parent = fxFolder
+
+	-- Build all 10 named Cast Bear Rigs
+	local isZh = (ClientState.locale == "zh-HK")
+	for _, spec in ipairs(CastConfig.List) do
+		local rig = BearModelFactory.createBear({
+			name = if isZh then spec.nameZh else spec.nameEn,
+			shirtHex = spec.shirtHex,
+			furIndex = spec.furIndex,
+			scale = spec.scale,
+			isBoss = (spec.role == "boss"),
+			showNameplate = true,
+			withBriefcase = false,
+		})
+		rig.model.Parent = npcFolder
+		rigsByNumId[spec.numId] = rig
+	end
+
+	-- Build 12 Ambient Desk Colleague Bear Rigs
+	for idx, _ in ipairs(OfficeLayoutConfig.ColleagueSeats) do
+		local numId = CastConfig.ColleagueBaseNumId + idx
+		local shirt = CastConfig.ColleagueShirts[((idx - 1) % #CastConfig.ColleagueShirts) + 1]
+		local rig = BearModelFactory.createBear({
+			name = `Colleague_{idx}`,
+			shirtHex = shirt,
+			furIndex = (idx % 4) + 1,
+			scale = 1.04,
+			isBoss = false,
+			showNameplate = false,
+			withBriefcase = true,
+		})
+		rig.model.Parent = npcFolder
+		rigsByNumId[numId] = rig
+	end
+end
+
+local function setRigVisible(rig: BearModelFactory.BearRig, visible: boolean, showBriefcase: boolean)
+	for _, p in ipairs(rig.parts) do
+		if p == rig.briefcase then
+			p.Transparency = if (visible and showBriefcase) then 0 else 1
+		elseif p == rig.clipboard then
+			-- Managed by applyPose
+		else
+			p.Transparency = if visible then 0 else 1
+		end
+	end
+	local np = rig.root:FindFirstChild("Nameplate")
+	if np and np:IsA("BillboardGui") then
+		np.Enabled = visible
+	end
+	if not visible then
+		rig.bangGui.Enabled = false
+		rig.qmarkGui.Enabled = false
+		rig.speechGui.Enabled = false
+	end
+end
+
+local function spawnClientProjectile(
+	itemType: string,
+	sx: number,
+	sz: number,
+	tx: number,
+	tz: number,
+	dur: number,
+	skinId: string?
+)
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.Material = Enum.Material.SmoothPlastic
+	if itemType == "cup" then
+		p.Shape = Enum.PartType.Cylinder
+		p.Size = Vector3.new(0.95, 0.80, 0.80)
+		p.Color = Color3.fromHex("#F7F5EE")
+	elseif itemType == "can" then
+		p.Shape = Enum.PartType.Cylinder
+		p.Size = Vector3.new(0.98, 0.65, 0.65)
+		p.Color = Color3.fromHex("#E53935")
+	else
+		p.Size = Vector3.new(0.95, 0.45, 0.4)
+		p.Color = Color3.fromHex("#3B6EE8")
+	end
+
+	-- Apply equipped Paycheck Shop Throwable Skin override
+	if skinId == "skin_golden_mug" then
+		p.Color = Color3.fromHex("#FFD700")
+		p.Material = Enum.Material.Neon
+	elseif skinId == "skin_energy_can" then
+		p.Color = Color3.fromHex("#00F5D4")
+		p.Material = Enum.Material.Neon
+	elseif skinId == "skin_red_stapler" then
+		p.Color = Color3.fromHex("#D62828")
+		p.Material = Enum.Material.Metal
+	elseif skinId == "skin_rubber_chicken" then
+		p.Shape = Enum.PartType.Block
+		p.Size = Vector3.new(1.10, 0.55, 0.50)
+		p.Color = Color3.fromHex("#FFBE0B")
+	end
+
+	p.Position = Vector3.new(sx, 3.2, sz)
+	p.Parent = fxFolder
+	AudioLightingController.attachProjectileWhoosh(p)
+
+	table.insert(flyingProjectiles, {
+		part = p,
+		sx = sx,
+		sz = sz,
+		tx = tx,
+		tz = tz,
+		elapsed = 0,
+		dur = math.max(0.1, dur),
+	})
+end
+
+local function spawnSoundRipple(x: number, z: number, radius: number, colorHex: string)
+	local ring = Instance.new("Part")
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.CastShadow = false
+	ring.Material = Enum.Material.Neon
+	ring.Color = Color3.fromHex(colorHex)
+	ring.Size = Vector3.new(0.07, 1.5, 1.5)
+	ring.CFrame = CFrame.new(x, 0.09, z) * CFrame.Angles(0, 0, math.rad(90))
+	ring.Transparency = 0.35
+	ring.Parent = fxFolder
+
+	table.insert(activeRipples, {
+		part = ring,
+		x = x,
+		z = z,
+		maxRadius = radius,
+		elapsed = 0,
+		dur = 0.72,
+	})
+end
+
+function NpcClientRenderer.init()
+	ensureContainers()
+
+	Remotes.Unreliable("NpcSnapshot").OnClientEvent:Connect(function(buf: buffer)
+		if typeof(buf) ~= "buffer" then
+			return
+		end
+		local now = os.clock()
+		local records = Remotes.decodeNpcSnapshots(buf)
+		for _, rec in ipairs(records) do
+			local existing = ClientState.npcs[rec.numId]
+			if not existing then
+				ClientState.npcs[rec.numId] = {
+					numId = rec.numId,
+					x = rec.x,
+					z = rec.z,
+					angle = rec.angle,
+					targetX = rec.x,
+					targetZ = rec.z,
+					targetAngle = rec.angle,
+					stateCode = rec.stateCode,
+					flags = rec.flags,
+					walkPhase = 0,
+					lastSeenAt = now,
+				}
+			else
+				-- Snap if teleported >18 studs (e.g. round reset)
+				if math.hypot(rec.x - existing.x, rec.z - existing.z) > 18.0 then
+					existing.x = rec.x
+					existing.z = rec.z
+					existing.angle = rec.angle
+				end
+				existing.targetX = rec.x
+				existing.targetZ = rec.z
+				existing.targetAngle = rec.angle
+				existing.stateCode = rec.stateCode
+				existing.flags = rec.flags
+				existing.lastSeenAt = now
+			end
+		end
+	end)
+
+	Remotes.Reliable("NpcSpeech").OnClientEvent:Connect(function(actorId: string, keyOrText: string, dur: number)
+		local loc = Localization.getTable(ClientState.locale)
+		local line = (loc.speech :: any)[keyOrText]
+		if not line then
+			local spec = CastConfig.ById[actorId]
+			if spec then
+				line = if ClientState.locale == "zh-HK" then spec.chatLineZh else spec.chatLineEn
+			else
+				line = keyOrText
+			end
+		end
+		speechByActorId[actorId] = {
+			text = line,
+			left = dur,
+			total = math.max(0.1, dur),
+		}
+	end)
+
+	Remotes.Unreliable("ProjectileArc").OnClientEvent:Connect(
+		function(itemType: string, sx: number, sz: number, tx: number, tz: number, flightSec: number, skinId: string?)
+			spawnClientProjectile(itemType, sx, sz, tx, tz, flightSec, skinId)
+		end
+	)
+
+	Remotes.Unreliable("SoundRipple").OnClientEvent:Connect(
+		function(x: number, z: number, radius: number, colorHex: string, _sfxName: string)
+			spawnSoundRipple(x, z, radius, colorHex)
+		end
+	)
+
+	RunService.RenderStepped:Connect(function(rawDt: number)
+		local dt = math.min(0.06, rawDt)
+		local now = os.clock()
+		local lerpAlpha = 1.0 - math.pow(0.0004, dt)
+
+		-- Local player XZ for distance culling & spot tension meter
+		local myX, myZ = 66.0, 44.0
+		local char = LocalPlayer.Character
+		local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+		if hrp and hrp:IsA("BasePart") then
+			myX, myZ = hrp.Position.X, hrp.Position.Z
+		end
+
+		local maxThreat = 0.0
+
+		for numId, rig in pairs(rigsByNumId) do
+			local snap = ClientState.npcs[numId]
+			local visible = (snap ~= nil) and ((now - snap.lastSeenAt) < 0.65) and (snap.stateCode ~= 0)
+			if not visible or not snap then
+				setRigVisible(rig, false, false)
+				continue
+			end
+
+			local showBag = bit32.band(snap.flags, 16) ~= 0
+			setRigVisible(rig, true, showBag)
+
+			local prevX, prevZ = snap.x, snap.z
+			snap.x += (snap.targetX - snap.x) * lerpAlpha
+			snap.z += (snap.targetZ - snap.z) * lerpAlpha
+			local angDiff = VisionMath.wrapAngle(snap.targetAngle - snap.angle)
+			snap.angle += angDiff * lerpAlpha
+
+			local isMoving = bit32.band(snap.flags, 1) ~= 0
+			local stepMoved = math.hypot(snap.x - prevX, snap.z - prevZ)
+			if isMoving then
+				snap.walkPhase += math.max(stepMoved * 1.15, dt * 7.5)
+			end
+
+			local mode: "walk" | "seated" | "clipboard" = "walk"
+			if snap.stateCode == 5 then
+				mode = "seated"
+			elseif snap.stateCode == 7 then
+				mode = "clipboard"
+			end
+
+			BearModelFactory.applyPose(rig, snap.x, snap.z, snap.angle, mode, snap.walkPhase, isMoving, now)
+
+			-- Alert `!` / `?` Badges & Clippy Speech Balloons for named Cast Bears
+			local spec = CastConfig.ByNumId[numId]
+			if spec then
+				local isAlert = bit32.band(snap.flags, 2) ~= 0
+				local isSusp = bit32.band(snap.flags, 4) ~= 0
+				rig.bangGui.Enabled = isAlert
+				rig.qmarkGui.Enabled = (not isAlert) and isSusp
+
+				local nextBadge = if isAlert then 2 elseif isSusp then 1 else 0
+				local prevBadge = prevBadgeByNumId[numId] or 0
+				if nextBadge ~= prevBadge then
+					prevBadgeByNumId[numId] = nextBadge
+					if nextBadge == 2 then
+						AudioLightingController.playSpatialSfx("npcAlertSpot", snap.x, snap.z, 4.6)
+					elseif nextBadge == 1 and prevBadge == 0 then
+						AudioLightingController.playSpatialSfx("npcSuspicious", snap.x, snap.z, 4.4)
+					end
+				end
+
+				if isAlert and ClientState.isActiveRacer and not ClientState.isEscaped then
+					local d = math.hypot(snap.x - myX, snap.z - myZ)
+					if d < 36.0 then
+						local weight = if spec.role == "boss" then 1.0 else 0.65
+						maxThreat = math.max(maxThreat, weight * (1.0 - d / 36.0))
+					end
+				end
+
+				local sp = speechByActorId[spec.id]
+				if sp then
+					sp.left -= dt
+					if sp.left <= 0 then
+						speechByActorId[spec.id] = nil
+						rig.speechGui.Enabled = false
+					else
+						rig.speechGui.Enabled = true
+						rig.speechText.Text = sp.text
+						rig.speechFill.Size = UDim2.fromScale(math.clamp(sp.left / sp.total, 0, 1), 1)
+					end
+				else
+					rig.speechGui.Enabled = false
+				end
+			end
+		end
+
+		if maxThreat > 0 then
+			ClientState.spotTension = math.min(0.92, ClientState.spotTension + maxThreat * dt * 2.2)
+		else
+			ClientState.spotTension = math.max(0.0, ClientState.spotTension - dt * 1.6)
+		end
+
+		-- Animate Spinning Prop & Pickup Beacons + Assigned Personal Objective Ring
+		for _, beacon in ipairs(CollectionService:GetTagged(GameConfig.Tags.Interactable)) do
+			if beacon:IsA("BasePart") then
+				local pid = beacon:GetAttribute("PropId")
+				local cd = if typeof(pid) == "string" then (ClientState.propCooldowns[pid] or 0) else 0
+				local pKind = beacon:GetAttribute("PropKind")
+				local disabledPower = (pKind == "power" and ClientState.permanentBlackout)
+				local hideBlinds = (pKind == "blinds" and ClientState.blindsLeft > 0 and ClientState.blindsLockedLeft > 0)
+
+				beacon.Transparency = if (cd <= 0 and not disabledPower and not hideBlinds) then 0.1 else 1.0
+				local baseY = (beacon:GetAttribute("BaseY") :: number?) or 5.6
+				beacon.CFrame = CFrame.new(beacon.Position.X, baseY + math.sin(now * 3.5) * 0.35, beacon.Position.Z)
+					* CFrame.Angles(math.rad(45), now * 1.9, math.rad(45))
+			end
+		end
+
+		for _, ring in ipairs(CollectionService:GetTagged(GameConfig.Tags.ObjectiveStation)) do
+			if ring:IsA("BasePart") then
+				local stId = ring:GetAttribute("StationId")
+				local isMine = ClientState.isActiveRacer
+					and not ClientState.objectiveDone
+					and ClientState.assignedStation ~= nil
+					and ClientState.assignedStation.id == stId
+				if isMine then
+					local pulse = 4.4 + math.sin(now * 5.2) * 0.85
+					ring.Transparency = 0.15
+					ring.Size = Vector3.new(0.18, pulse, pulse)
+				else
+					ring.Transparency = 1.0
+				end
+			end
+		end
+
+		-- Render WC Flood Puddle & Coffee Spills
+		local puddle = ClientState.waterPuddle
+		if puddle and puddle.left > 0 then
+			waterPuddlePart.Transparency = 0.42
+			local diam = puddle.radius * 2
+			waterPuddlePart.Size = Vector3.new(0.08, diam, diam)
+			waterPuddlePart.CFrame = CFrame.new(puddle.x, 0.06, puddle.z) * CFrame.Angles(0, 0, math.rad(90))
+		else
+			waterPuddlePart.Transparency = 1.0
+		end
+
+		local spills = ClientState.coffeeSpills
+		while #spillPartsPool < #spills do
+			local sp = Instance.new("Part")
+			sp.Shape = Enum.PartType.Cylinder
+			sp.Anchored = true
+			sp.CanCollide = false
+			sp.CanQuery = false
+			sp.CanTouch = false
+			sp.CastShadow = false
+			sp.Color = Color3.fromHex("#4B2E1E")
+			sp.Parent = fxFolder
+			table.insert(spillPartsPool, sp)
+		end
+		for i = 1, #spillPartsPool do
+			local spData = spills[i]
+			local part = spillPartsPool[i]
+			if spData then
+				local diam = spData.radius * 2
+				part.Transparency = 0.25
+				part.Size = Vector3.new(0.06, diam, diam)
+				part.CFrame = CFrame.new(spData.x, 0.05, spData.z) * CFrame.Angles(0, 0, math.rad(90))
+			else
+				part.Transparency = 1.0
+			end
+		end
+
+		-- Step Flying Projectiles (0.42s Parabolic Arc)
+		for i = #flyingProjectiles, 1, -1 do
+			local pr = flyingProjectiles[i]
+			pr.elapsed += dt
+			local t = math.clamp(pr.elapsed / pr.dur, 0, 1)
+			local px = pr.sx + (pr.tx - pr.sx) * t
+			local pz = pr.sz + (pr.tz - pr.sz) * t
+			local py = 3.2 * (1 - t) + 0.35 * t + 4.0 * t * (1 - t) * GameConfig.ThrowArcPeakStuds
+			pr.part.CFrame = CFrame.new(px, py, pz) * CFrame.Angles(t * 9.0, t * 5.0, t * 6.0)
+			if t >= 1.0 then
+				pr.part:Destroy()
+				table.remove(flyingProjectiles, i)
+			end
+		end
+
+		-- Step Expanding Sound Ripples
+		for i = #activeRipples, 1, -1 do
+			local rp = activeRipples[i]
+			rp.elapsed += dt
+			local t = math.clamp(rp.elapsed / rp.dur, 0, 1)
+			local diam = (1.5 + t * rp.maxRadius) * 2
+			rp.part.Size = Vector3.new(0.07, diam, diam)
+			rp.part.CFrame = CFrame.new(rp.x, 0.09, rp.z) * CFrame.Angles(0, 0, math.rad(90))
+			rp.part.Transparency = 0.32 + t * 0.68
+			if t >= 1.0 then
+				rp.part:Destroy()
+				table.remove(activeRipples, i)
+			end
+		end
+	end)
+end
+
+return table.freeze(NpcClientRenderer)

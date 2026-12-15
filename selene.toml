@@ -1,0 +1,7 @@
+std = "roblox"
+
+[rules]
+global_usage = "allow"
+multiple_statements = "allow"
+parenthese_conditions = "allow"
+unused_variable = "warn"

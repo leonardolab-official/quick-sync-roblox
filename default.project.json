@@ -1,0 +1,67 @@
+{
+  "name": "QuickSyncRoblox",
+  "tree": {
+    "$className": "DataModel",
+
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "$ignoreUnknownInstances": true,
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "$ignoreUnknownInstances": true,
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "$ignoreUnknownInstances": true,
+      "$properties": {
+        "EnableMouseLockOption": false,
+        "CharacterJumpPower": 0.0,
+        "CharacterUseJumpPower": true,
+        "CameraMaxZoomDistance": 40.0,
+        "CameraMinZoomDistance": 12.0,
+        "AutoJumpEnabled": false
+      },
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "$ignoreUnknownInstances": true,
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    },
+
+    "Lighting": {
+      "$className": "Lighting",
+      "$ignoreUnknownInstances": true,
+      "$properties": {
+        "Technology": "ShadowMap",
+        "Brightness": 2.1,
+        "Ambient": [0.42, 0.40, 0.37],
+        "OutdoorAmbient": [0.48, 0.46, 0.42],
+        "GlobalShadows": true,
+        "ClockTime": 17.85
+      }
+    },
+
+    "SoundService": {
+      "$className": "SoundService",
+      "$ignoreUnknownInstances": true,
+      "$properties": {
+        "RespectFilteringEnabled": true,
+        "AmbientReverb": "CarpetedHallway",
+        "DistanceFactor": 3.33,
+        "DopplerScale": 1.0,
+        "RolloffScale": 1.0
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+# Roblox Studio & Rojo build outputs
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+*.rbxm
+*.rbxmx
+
+# Toolchain & OS files
+.DS_Store
+Thumbs.db
+*.log
+sourcemap.json

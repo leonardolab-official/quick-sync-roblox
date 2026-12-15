@@ -1,0 +1,5 @@
+# Rokit / Aftman compatible Roblox toolchain manifest
+[tools]
+rojo = "rojo-rbx/rojo@7.4.4"
+stylua = "JohnnyMorganz/StyLua@2.0.2"
+selene = "Kampfkarren/selene@0.27.1"

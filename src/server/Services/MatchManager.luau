@@ -1,0 +1,779 @@
+--!strict
+--[[
+	MatchManager.luau
+	Authoritative Shift Lifecycle State Machine (Audit Fixes A6, C1, C3, C4):
+	- Supports Place.MaxPlayers = 10 (8 active cubicle race seats + 2 priority-rotating spectators)
+	- Seamless Solo Time Trial fallback when 1 player is in server + 20s Solo->MP handoff
+	- Physical 3-Pad Floor Voting in Break Room Lobby
+	- 17:59:57 Seated Intro -> 18:00:00 Race -> 25s Last Elevator Cutoff + 90s/120s Hard Overtime Cap
+	- Mid-round joiner spectator sync, clean PlayerRemoving item/hold release, and AFK benching
+	- 3D Elevator Victory Podium + Comedic Superlatives & Paycheck Bucks distribution
+]]
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GameConfig = require(Shared.Config.GameConfig)
+local LevelsConfig = require(Shared.Config.LevelsConfig)
+local Localization = require(Shared.Core.Localization)
+local OfficeLayoutConfig = require(Shared.Config.OfficeLayoutConfig)
+local Remotes = require(Shared.Core.Remotes)
+
+local AIService = require(script.Parent.AIService)
+local AvatarDressService = require(script.Parent.AvatarDressService)
+local BotRunnerService = require(script.Parent.BotRunnerService)
+local DataService = require(script.Parent.DataService)
+local ObjectiveService = require(script.Parent.ObjectiveService)
+local SabotageService = require(script.Parent.SabotageService)
+local ShopService = require(script.Parent.ShopService)
+local TelemetryService = require(script.Parent.TelemetryService)
+
+export type MatchPhase = "Intermission" | "Voting" | "SeatedIntro" | "Racing" | "SoloTrial" | "Podium"
+
+export type RacerShiftSummary = {
+	dayId: string,
+	mutatorId: string,
+	lightsOut: boolean,
+	escaped: boolean,
+	rank: number,
+	timeSec: number?,
+	goldSec: number,
+	hardCapSec: number,
+	timesSpotted: number,
+	creditedSabotages: number,
+	detentionsCount: number,
+	totalRacersCount: number,
+}
+
+type VoteChoice = {
+	padId: number,
+	dayId: string,
+	mutatorId: string,
+	titleEn: string,
+}
+
+local MatchManager = {}
+
+local phase: MatchPhase = "Intermission"
+local phaseTimer = GameConfig.IntermissionSec
+local matchClockSec = 0.0
+local lastElevatorLeft: number? = nil
+local overtimeWarnTriggered = false
+local soloHandoffLeft: number? = nil
+local currentMatchSessionId = "boot"
+local shiftCompletedHook: ((player: Player, summary: RacerShiftSummary) -> ())? = nil
+
+function MatchManager.setShiftCompletedHook(cb: (player: Player, summary: RacerShiftSummary) -> ())
+	shiftCompletedHook = cb
+end
+
+local currentDayIndex = 1
+local currentLevel: LevelsConfig.LevelDef = LevelsConfig.List[1]
+local currentMutator: LevelsConfig.MutatorDef = LevelsConfig.Mutators.standard
+
+local voteChoices: { VoteChoice } = {}
+local playerVotes: { [number]: number } = {} -- userId -> padId (1..3)
+local prioritySpectatorQueue: { [number]: boolean } = {} -- overflow players guaranteed a seat next shift
+local afkBenchedUsers: { [number]: boolean } = {}
+
+local function broadcastMatchState()
+	local rLeft, rX, rZ = AIService.getRadioState()
+	Remotes.Reliable("MatchState"):FireAllClients({
+		phase = phase,
+		dayId = currentLevel.id,
+		dayNameEn = currentLevel.dayEn,
+		dayNameZh = currentLevel.dayZh,
+		headlineEn = currentLevel.headlineEn,
+		headlineZh = currentLevel.headlineZh,
+		mutatorId = currentMutator.id,
+		mutatorNameEn = currentMutator.nameEn,
+		mutatorNameZh = currentMutator.nameZh,
+		clockSec = matchClockSec,
+		phaseTimer = phaseTimer,
+		hardCapSec = currentLevel.hardCapSec,
+		goldSec = currentLevel.goldSec,
+		lastElevatorLeft = lastElevatorLeft,
+		lightsOut = SabotageService.isLightsOut(),
+		blindsDown = SabotageService.isBlindsDown(),
+		radioLeft = rLeft,
+		radioX = rX,
+		radioZ = rZ,
+	})
+end
+
+local function teleportPlayerToLobby(player: Player, offsetIdx: number)
+	local character = player.Character
+	if not character then
+		return
+	end
+	AvatarDressService.restoreLobbyAppearance(player)
+	local sp = OfficeLayoutConfig.Lobby.spawnPoint
+	local col = (offsetIdx - 1) % 5
+	local row = math.floor((offsetIdx - 1) / 5)
+	character:PivotTo(CFrame.new(sp.x + (col - 2) * 3.8, 3.2, sp.z + row * 3.8))
+end
+
+local function updateVotePadDisplays()
+	local counts = { 0, 0, 0 }
+	for _, padId in pairs(playerVotes) do
+		if counts[padId] ~= nil then
+			counts[padId] += 1
+		end
+	end
+
+	for _, inst in ipairs(CollectionService:GetTagged(GameConfig.Tags.VotePad)) do
+		local pid = inst:GetAttribute("PadId")
+		if typeof(pid) == "number" and voteChoices[pid] then
+			local choice = voteChoices[pid]
+			local sg = inst:FindFirstChild("PadDisplay")
+			local lbl = if sg then sg:FindFirstChild("VoteLabel") else nil
+			if lbl and lbl:IsA("TextLabel") then
+				lbl.Text = `{choice.titleEn}\n({counts[pid] or 0} Votes)`
+			end
+		end
+	end
+end
+
+local function bindPhysicalVotePads()
+	for _, inst in ipairs(CollectionService:GetTagged(GameConfig.Tags.VotePad)) do
+		if inst:IsA("BasePart") then
+			local pid = inst:GetAttribute("PadId")
+			if typeof(pid) == "number" then
+				inst.Touched:Connect(function(hit)
+					if phase ~= "Voting" then
+						return
+					end
+					local character = hit:FindFirstAncestorOfClass("Model")
+					local player = if character then Players:GetPlayerFromCharacter(character) else nil
+					if player and playerVotes[player.UserId] ~= pid then
+						playerVotes[player.UserId] = pid
+						afkBenchedUsers[player.UserId] = nil -- Moving onto a vote pad clears AFK!
+						updateVotePadDisplays()
+					end
+				end)
+			end
+		end
+	end
+end
+
+local function rollVoteOptions()
+	table.clear(voteChoices)
+	table.clear(playerVotes)
+
+	local nextIdx = ((currentDayIndex - 1) % #LevelsConfig.List) + 1
+	local altIdx = (currentDayIndex % #LevelsConfig.List) + 1
+	local chaosIdx = math.random(1, #LevelsConfig.List)
+
+	local mutKeys = { "mugMayhem", "nightShift", "crunchTime" }
+	local pickedMutId = mutKeys[math.random(1, #mutKeys)]
+	local pickedMut = LevelsConfig.Mutators[pickedMutId]
+
+	local d1 = LevelsConfig.List[nextIdx]
+	local d2 = LevelsConfig.List[altIdx]
+	local d3 = LevelsConfig.List[chaosIdx]
+
+	voteChoices = {
+		{ padId = 1, dayId = d1.id, mutatorId = "standard", titleEn = `{d1.dayEn}: {d1.headlineEn}\n[Standard]` },
+		{ padId = 2, dayId = d2.id, mutatorId = "standard", titleEn = `{d2.dayEn}: {d2.headlineEn}\n[Standard]` },
+		{ padId = 3, dayId = d3.id, mutatorId = pickedMut.id, titleEn = `{d3.dayEn}: {d3.headlineEn}\n[{pickedMut.nameEn}]` },
+	}
+	updateVotePadDisplays()
+end
+
+local function selectActiveRacers(): { Player }
+	local allPlayers = Players:GetPlayers()
+	local priority: { Player } = {}
+	local regular: { Player } = {}
+
+	for _, p in ipairs(allPlayers) do
+		-- Check if AFK benched player moved recently
+		if afkBenchedUsers[p.UserId] then
+			local hrp = if p.Character then p.Character:FindFirstChild("HumanoidRootPart") else nil
+			if hrp and hrp:IsA("BasePart") and hrp.AssemblyLinearVelocity.Magnitude > 1.0 then
+				afkBenchedUsers[p.UserId] = nil
+			end
+		end
+
+		if not afkBenchedUsers[p.UserId] then
+			if prioritySpectatorQueue[p.UserId] then
+				table.insert(priority, p)
+			else
+				table.insert(regular, p)
+			end
+		end
+	end
+
+	-- Shuffle regular pool fairly
+	for i = #regular, 2, -1 do
+		local j = math.random(1, i)
+		regular[i], regular[j] = regular[j], regular[i]
+	end
+
+	local chosen: { Player } = {}
+	local chosenSet: { [number]: boolean } = {}
+	for _, p in ipairs(priority) do
+		if #chosen < GameConfig.MaxActiveRacers then
+			table.insert(chosen, p)
+			chosenSet[p.UserId] = true
+		end
+	end
+	for _, p in ipairs(regular) do
+		if #chosen < GameConfig.MaxActiveRacers then
+			table.insert(chosen, p)
+			chosenSet[p.UserId] = true
+		end
+	end
+
+	-- Fallback if everyone was flagged AFK
+	if #chosen == 0 and #allPlayers > 0 then
+		table.insert(chosen, allPlayers[1])
+		chosenSet[allPlayers[1].UserId] = true
+	end
+
+	-- Anyone online who didn't get one of the 8 seats gets priority for the very next shift!
+	table.clear(prioritySpectatorQueue)
+	for _, p in ipairs(allPlayers) do
+		if not chosenSet[p.UserId] then
+			prioritySpectatorQueue[p.UserId] = true
+		end
+	end
+
+	return chosen
+end
+
+local function startShift(isSoloTrial: boolean)
+	local racersToSeat = selectActiveRacers()
+	local botSeeds = BotRunnerService.prepareShiftBotSeeds(#racersToSeat, currentLevel)
+	local totalRacers = #racersToSeat + #botSeeds
+	if totalRacers == 0 then
+		phase = "Intermission"
+		phaseTimer = 5.0
+		return
+	end
+
+	-- Apply Private Server / Chaos Host queued mutator override if present!
+	local hostMutId = ShopService.consumeQueuedChaosMutator()
+	if hostMutId and LevelsConfig.Mutators[hostMutId] then
+		currentMutator = LevelsConfig.Mutators[hostMutId]
+	end
+
+	local effectiveSolo = isSoloTrial and (totalRacers == 1)
+	currentMatchSessionId = TelemetryService.newMatchSessionId()
+	matchClockSec = 0.0
+	lastElevatorLeft = nil
+	overtimeWarnTriggered = false
+	soloHandoffLeft = nil
+	phase = if effectiveSolo then "SoloTrial" else "SeatedIntro"
+	phaseTimer = GameConfig.SeatedIntroSec
+
+	SabotageService.resetForShift(currentLevel, currentMutator, totalRacers)
+	AIService.configureForShift(currentLevel, currentMutator, totalRacers)
+
+	local entries = ObjectiveService.setupShiftRacers(racersToSeat, currentLevel, botSeeds)
+	ShopService.spawnCubicleDecorForRacers(entries)
+
+	for _, entry in pairs(entries) do
+		if entry.player then
+			local tieHex = DataService.getEquippedTieHex(entry.player)
+			AvatarDressService.applyRaceDressCode(entry.player, entry.seatId, tieHex)
+			DataService.advanceOnboarding(entry.player, 2, "StartedFirstShift")
+			TelemetryService.logShiftFunnelStep(entry.player, currentMatchSessionId, 1, "ShiftStarted", {
+				[Enum.AnalyticsCustomFieldKeys.CustomField01] = currentLevel.id,
+				[Enum.AnalyticsCustomFieldKeys.CustomField02] = currentMutator.id,
+			})
+		end
+	end
+
+	broadcastMatchState()
+end
+
+local function finishShiftAndShowPodium()
+	local wasLightsOut = SabotageService.isLightsOut()
+	phase = "Podium"
+	phaseTimer = if BotRunnerService.isFastIntermission() then 3.0 else GameConfig.PodiumDurationSec
+	lastElevatorLeft = nil
+	AIService.setLobbyIdleMode()
+	ShopService.clearCubicleDecor()
+
+	local racers = ObjectiveService.getRacers()
+	local placements: { any } = {}
+	local topMenace: { name: string, count: number }? = nil
+	local topSynced: { name: string, count: number }? = nil
+	local ghostWinner: string? = nil
+	local photoFinishWinner: string? = nil
+	local totalRacersCount = 0
+	local escapedCount = 0
+	local samplePlayer: Player? = nil
+
+	for _, _ in pairs(racers) do
+		totalRacersCount += 1
+	end
+
+	for _, r in pairs(racers) do
+		if r.player then
+			samplePlayer = r.player
+			if r.isAFK and not r.escaped then
+				afkBenchedUsers[r.userId] = true
+			end
+		end
+
+		local rank = r.escapeRank or 99
+		local medal = if r.escaped and r.escapeTimeSec
+			then LevelsConfig.getMedal(currentLevel, r.escapeTimeSec)
+			else "OT"
+
+		-- Award Paycheck Bucks
+		local rawBucks = GameConfig.BaseParticipationBucks
+		if r.escaped then
+			escapedCount += 1
+			rawBucks += GameConfig.EscapedBonusBucks
+			if rank == 1 then
+				rawBucks += GameConfig.FirstPlaceBucks
+			elseif rank == 2 then
+				rawBucks += GameConfig.SecondPlaceBucks
+			elseif rank == 3 then
+				rawBucks += GameConfig.ThirdPlaceBucks
+			end
+			if r.timesSpotted == 0 then
+				rawBucks += GameConfig.ZeroSpottedBonusBucks
+				if not ghostWinner then
+					ghostWinner = r.displayName
+				end
+			end
+		elseif r.player then
+			TelemetryService.logShiftFunnelStep(r.player, currentMatchSessionId, 4, "OvertimeDNF")
+		end
+
+		local earnedBucks = rawBucks
+		local shownName = r.displayName
+		local victoryId = "vic_wave"
+
+		if r.player then
+			earnedBucks = DataService.awardPaycheck(r.player, rawBucks, "ShiftPayout", currentLevel.id)
+			DataService.recordMatchResult(r.player, currentLevel.id, r.escaped, r.escapeTimeSec, rank == 1)
+			DataService.advanceOnboarding(r.player, 5, "FinishedFirstPodium")
+			if shiftCompletedHook then
+				shiftCompletedHook(r.player, {
+					dayId = currentLevel.id,
+					mutatorId = currentMutator.id,
+					lightsOut = wasLightsOut,
+					escaped = r.escaped,
+					rank = rank,
+					timeSec = r.escapeTimeSec,
+					goldSec = currentLevel.goldSec,
+					hardCapSec = currentLevel.hardCapSec,
+					timesSpotted = r.timesSpotted,
+					creditedSabotages = r.creditedSabotages,
+					detentionsCount = r.detentionsCount,
+					totalRacersCount = totalRacersCount,
+				})
+			end
+			ShopService.syncToClient(r.player)
+
+			local prof = DataService.getProfile(r.player)
+			local isVip = prof.ownedPasses["vip_executive"] == true
+			shownName = if isVip then `[VIP] {r.displayName}` else r.displayName
+			victoryId = prof.equipped.victoryId
+		end
+
+		if r.creditedSabotages > 0 and (not topMenace or r.creditedSabotages > topMenace.count) then
+			topMenace = { name = r.displayName, count = r.creditedSabotages }
+		end
+		if r.detentionsCount > 0 and (not topSynced or r.detentionsCount > topSynced.count) then
+			topSynced = { name = r.displayName, count = r.detentionsCount }
+		end
+
+		table.insert(placements, {
+			userId = r.userId,
+			isBot = r.isBot,
+			displayName = shownName,
+			escaped = r.escaped,
+			rank = rank,
+			timeSec = r.escapeTimeSec,
+			medal = medal,
+			timesSpotted = r.timesSpotted,
+			sabotages = r.creditedSabotages,
+			detentions = r.detentionsCount,
+			bucksEarned = earnedBucks,
+			victoryId = victoryId,
+		})
+	end
+
+	-- Record per-shift balance & stress soak metrics
+	BotRunnerService.recordShiftSummary(currentLevel, currentMutator.id, racers)
+
+	if samplePlayer and totalRacersCount > 0 then
+		local escapeRatePct = math.round((escapedCount / totalRacersCount) * 100)
+		TelemetryService.logCustomBalanceEvent(
+			samplePlayer,
+			"ShiftEscapeRatePct",
+			escapeRatePct,
+			currentLevel.id,
+			currentMutator.id,
+			`racers_{totalRacersCount}`
+		)
+	end
+
+	table.sort(placements, function(a, b)
+		if a.rank ~= b.rank then
+			return a.rank < b.rank
+		end
+		return a.displayName < b.displayName
+	end)
+
+	-- Check Photo Finish (<2.0s before cutoff)
+	if #placements >= 2 then
+		local lastEscaped = nil
+		for _, pl in ipairs(placements) do
+			if pl.escaped then
+				lastEscaped = pl
+			end
+		end
+		if lastEscaped and lastEscaped.timeSec and (currentLevel.hardCapSec - lastEscaped.timeSec <= 2.0) then
+			photoFinishWinner = lastEscaped.displayName
+		end
+	end
+
+	-- Park bots in Break Room Lobby first, then place Top 3 (human or bot!) onto 3D Elevator Victory Podium pedestals!
+	BotRunnerService.parkOrClearBots(false)
+	local pod = OfficeLayoutConfig.Lobby.podium
+	local pedestals = { pod.first, pod.second, pod.third }
+
+	for pRank = 1, math.min(3, #placements) do
+		local pl = placements[pRank]
+		if pl.escaped and pl.isBot then
+			local ped = pedestals[pRank]
+			BotRunnerService.placeBotOnPodium(pl.userId, ped.x, ped.y, ped.z)
+		end
+	end
+
+	for idx, p in ipairs(Players:GetPlayers()) do
+		AvatarDressService.restoreLobbyAppearance(p)
+		local placedOnPodium = false
+		for pRank = 1, math.min(3, #placements) do
+			if placements[pRank].escaped and placements[pRank].userId == p.UserId then
+				local ped = pedestals[pRank]
+				if p.Character then
+					local pedPos = Vector3.new(ped.x, ped.y + 3.0, ped.z)
+					p.Character:PivotTo(CFrame.lookAt(pedPos, pedPos + Vector3.new(0, 0, 1)))
+				end
+				local vicAnim = tostring(placements[pRank].victoryId or "vic_wave")
+				Remotes.Reliable("PlayerAnimEvent"):FireAllClients(p.UserId, vicAnim, phaseTimer - 0.5)
+				placedOnPodium = true
+				break
+			end
+		end
+		if not placedOnPodium then
+			teleportPlayerToLobby(p, idx)
+		end
+	end
+
+	local superlatives = {}
+	local loc = Localization.getTable("en")
+	if ghostWinner then
+		table.insert(superlatives, { title = loc.superlatives.ghost, winner = ghostWinner })
+	end
+	if topMenace then
+		table.insert(superlatives, { title = loc.superlatives.menace, winner = `{topMenace.name} ({topMenace.count})` })
+	end
+	if topSynced then
+		table.insert(superlatives, { title = loc.superlatives.bestFriend, winner = `{topSynced.name} ({topSynced.count})` })
+	end
+	if photoFinishWinner then
+		table.insert(superlatives, { title = loc.superlatives.photoFinish, winner = photoFinishWinner })
+	end
+
+	ObjectiveService.clearRacers()
+	currentDayIndex = (currentDayIndex % #LevelsConfig.List) + 1
+
+	Remotes.Reliable("PodiumResults"):FireAllClients({
+		dayNameEn = currentLevel.dayEn,
+		placements = placements,
+		superlatives = superlatives,
+		durationSec = phaseTimer,
+	})
+	broadcastMatchState()
+end
+
+local function checkAllActiveEscaped(): boolean
+	local racers = ObjectiveService.getRacers()
+	local activeNonAfk = 0
+	local unescapedNonAfk = 0
+	for _, r in pairs(racers) do
+		if not r.isAFK then
+			activeNonAfk += 1
+			if not r.escaped then
+				unescapedNonAfk += 1
+			end
+		end
+	end
+	return activeNonAfk > 0 and unescapedNonAfk == 0
+end
+
+function MatchManager.init()
+	bindPhysicalVotePads()
+	AIService.setLobbyIdleMode()
+
+	ShopService.bindBotFillCallbacks(BotRunnerService.isBotFillEnabled, function(enabled: boolean)
+		BotRunnerService.setBotFillEnabled(enabled, 8)
+	end)
+
+	ObjectiveService.setOnRacerEscaped(function(racer, rank)
+		if racer.player then
+			DataService.advanceOnboarding(racer.player, 4, "CompletedFirstEscape")
+			TelemetryService.logShiftFunnelStep(racer.player, currentMatchSessionId, 3, "EscapedOffice")
+
+			local prof = DataService.getProfile(racer.player)
+			Remotes.Reliable("PlayerAnimEvent"):FireAllClients(racer.userId, prof.equipped.victoryId, 2.5)
+		end
+
+		if phase == "SoloTrial" then
+			finishShiftAndShowPodium()
+			return
+		end
+
+		-- 1st Place crossing triggers the 25s "Last Elevator Closing!" countdown!
+		if rank == 1 and lastElevatorLeft == nil then
+			lastElevatorLeft = GameConfig.LastElevatorCutoffSec
+			local loc = Localization.getTable("en")
+			Remotes.Reliable("SabotageFeed"):FireAllClients({
+				message = Localization.format(loc.toasts.lastElevator, racer.displayName),
+				actorUserId = racer.userId,
+				bucksAwarded = 0,
+			})
+		end
+
+		if lastElevatorLeft and lastElevatorLeft <= 2.0 then
+			-- Mark eligible for Photo Finish superlative
+			racer.escapeTimeSec = currentLevel.hardCapSec - 1.0
+		end
+
+		if checkAllActiveEscaped() then
+			finishShiftAndShowPodium()
+		end
+	end)
+
+	-- Mid-Round Joiner Handling (Audit Fix C1 & C4)
+	Players.PlayerAdded:Connect(function(player)
+		player.CharacterAdded:Connect(function()
+			task.wait(0.15)
+			if ObjectiveService.getRacer(player) == nil then
+				teleportPlayerToLobby(player, #Players:GetPlayers())
+			end
+		end)
+
+		task.delay(0.6, function()
+			if not player.Parent then
+				return
+			end
+			broadcastMatchState()
+			SabotageService.syncWorldProps()
+			ShopService.syncToClient(player)
+
+			-- Seamless Solo -> Multiplayer 20s Handoff when Player 2 joins!
+			if phase == "SoloTrial" and #Players:GetPlayers() >= 2 and soloHandoffLeft == nil then
+				soloHandoffLeft = GameConfig.SoloHandoffGraceSec
+				local loc = Localization.getTable("en")
+				Remotes.Reliable("SabotageFeed"):FireAllClients({
+					message = loc.toasts.soloJoiner,
+					actorUserId = 0,
+					bucksAwarded = 0,
+				})
+			elseif phase == "Racing" or phase == "SeatedIntro" then
+				prioritySpectatorQueue[player.UserId] = true
+			end
+		end)
+	end)
+
+	-- Clean Mid-Round Disconnect Handling + Detention-Quit KPI Telemetry (Audit Fix C1)
+	Players.PlayerRemoving:Connect(function(player)
+		playerVotes[player.UserId] = nil
+		prioritySpectatorQueue[player.UserId] = nil
+		afkBenchedUsers[player.UserId] = nil
+
+		local activeRacer = ObjectiveService.getRacer(player)
+		if activeRacer and not activeRacer.escaped and (phase == "Racing" or phase == "SeatedIntro") then
+			if activeRacer.detentionLeft > 0 or activeRacer.socialHoldLeft > 0 then
+				TelemetryService.logShiftFunnelStep(player, currentMatchSessionId, 6, "MidRoundQuit_DuringDetention")
+			else
+				TelemetryService.logShiftFunnelStep(player, currentMatchSessionId, 5, "MidRoundQuit_Normal")
+			end
+		end
+
+		local droppedPickupId = ObjectiveService.removeRacerOnDisconnect(player)
+		SabotageService.returnDroppedItem(droppedPickupId)
+		AIService.releaseDisconnectedPlayer(player.UserId)
+
+		if (phase == "Racing" or phase == "SoloTrial") and checkAllActiveEscaped() then
+			finishShiftAndShowPodium()
+		end
+	end)
+
+	-- Fixed 15Hz AI Tick + 60Hz Bot Locomotion + Heartbeat Match Loop
+	local aiAccum = 0.0
+	local stateBroadcastAccum = 0.0
+
+	RunService.Heartbeat:Connect(function(rawDt)
+		local dt = math.min(0.08, rawDt)
+
+		aiAccum += dt
+		local aiStepDt = 1.0 / GameConfig.AiTickHz
+		if aiAccum >= aiStepDt then
+			AIService.step(aiAccum, matchClockSec)
+			aiAccum = 0.0
+		end
+
+		BotRunnerService.step(dt, phase)
+
+		stateBroadcastAccum += dt
+		local shouldSyncClock = stateBroadcastAccum >= 0.5
+		if shouldSyncClock then
+			stateBroadcastAccum = 0.0
+		end
+
+		local playerCount = #Players:GetPlayers()
+		local desiredBots = BotRunnerService.getDesiredBotCount(playerCount)
+		local totalParticipants = playerCount + desiredBots
+		if totalParticipants == 0 then
+			return
+		end
+
+		local fastSoak = BotRunnerService.isFastIntermission()
+
+		if phase == "Intermission" then
+			-- Zero idle wait for solo players or fast-soak mode!
+			local capWait = if fastSoak then 1.5 elseif totalParticipants == 1 then 2.5 else phaseTimer
+			if phaseTimer > capWait then
+				phaseTimer = capWait
+			end
+			phaseTimer -= dt
+			if phaseTimer <= 0 then
+				if totalParticipants == 1 or (playerCount == 0 and BotRunnerService.isSoakModeActive()) then
+					-- Headless 8-bot soak cycles Mon->Fri deterministically (with occasional chaos mutators!)
+					currentLevel = LevelsConfig.List[currentDayIndex]
+					if playerCount == 0 and (currentDayIndex == 4 or math.random() < 0.30) then
+						local mutPool = { "standard", "mugMayhem", "nightShift", "crunchTime", "overtimePanic" }
+						currentMutator = LevelsConfig.Mutators[mutPool[math.random(1, #mutPool)]]
+					else
+						currentMutator = LevelsConfig.Mutators.standard
+					end
+					startShift(totalParticipants == 1)
+				else
+					phase = "Voting"
+					phaseTimer = if fastSoak then 2.0 else GameConfig.VotingSec
+					rollVoteOptions()
+					broadcastMatchState()
+				end
+			elseif shouldSyncClock then
+				broadcastMatchState()
+			end
+		elseif phase == "Voting" then
+			phaseTimer -= dt
+			if phaseTimer <= 0 then
+				-- Tally physical floor pad votes
+				local tallies = { 0, 0, 0 }
+				for _, pid in pairs(playerVotes) do
+					if tallies[pid] ~= nil then
+						tallies[pid] += 1
+					end
+				end
+				local winPad = 1
+				if tallies[2] > tallies[winPad] then
+					winPad = 2
+				end
+				if tallies[3] > tallies[winPad] then
+					winPad = 3
+				end
+				local winner = voteChoices[winPad] or voteChoices[1]
+				currentLevel = LevelsConfig.ById[winner.dayId] or LevelsConfig.List[1]
+				currentMutator = LevelsConfig.Mutators[winner.mutatorId] or LevelsConfig.Mutators.standard
+				currentDayIndex = currentLevel.index
+
+				startShift(totalParticipants == 1)
+			elseif shouldSyncClock then
+				broadcastMatchState()
+			end
+		elseif phase == "SeatedIntro" then
+			phaseTimer -= dt
+			ObjectiveService.stepRacers(dt, 0)
+			if phaseTimer <= 0 then
+				local activeCount = 0
+				for _, _ in pairs(ObjectiveService.getRacers()) do
+					activeCount += 1
+				end
+				phase = if activeCount <= 1 then "SoloTrial" else "Racing"
+				broadcastMatchState()
+			end
+		elseif phase == "Racing" or phase == "SoloTrial" then
+			matchClockSec += dt
+			ObjectiveService.stepRacers(dt, matchClockSec)
+			SabotageService.step(dt)
+
+			-- Friday 8s scheduled Blackout
+			if currentLevel.blackoutAt and matchClockSec >= currentLevel.blackoutAt then
+				SabotageService.triggerPermanentBlackout()
+			end
+
+			-- Solo -> Multiplayer Handoff countdown
+			if soloHandoffLeft ~= nil then
+				soloHandoffLeft -= dt
+				if soloHandoffLeft <= 0 then
+					soloHandoffLeft = nil
+					ObjectiveService.clearRacers()
+					AIService.setLobbyIdleMode()
+					phase = "Voting"
+					phaseTimer = GameConfig.VotingSec
+					for idx, p in ipairs(Players:GetPlayers()) do
+						teleportPlayerToLobby(p, idx)
+					end
+					rollVoteOptions()
+					broadcastMatchState()
+					return
+				end
+			end
+
+			-- 25s Last Elevator Cutoff
+			if lastElevatorLeft ~= nil then
+				lastElevatorLeft -= dt
+				if lastElevatorLeft <= 0 then
+					finishShiftAndShowPodium()
+					return
+				end
+			end
+
+			-- Hard Overtime Cutoff (90s Mon-Tue / 120s Wed-Fri, Audit Fix A6)
+			local remHard = currentLevel.hardCapSec - matchClockSec
+			if not overtimeWarnTriggered and remHard <= GameConfig.OvertimeWarningSec then
+				overtimeWarnTriggered = true
+				local loc = Localization.getTable("en")
+				Remotes.Reliable("SabotageFeed"):FireAllClients({
+					message = loc.toasts.overtimeWarn,
+					actorUserId = 0,
+					bucksAwarded = 0,
+				})
+			end
+			if remHard <= 0 then
+				finishShiftAndShowPodium()
+				return
+			end
+
+			if shouldSyncClock then
+				broadcastMatchState()
+			end
+		elseif phase == "Podium" then
+			phaseTimer -= dt
+			if phaseTimer <= 0 then
+				phase = "Intermission"
+				phaseTimer = if fastSoak then 1.5 else GameConfig.IntermissionSec
+				broadcastMatchState()
+			elseif shouldSyncClock then
+				broadcastMatchState()
+			end
+		end
+	end)
+end
+
+return table.freeze(MatchManager)
