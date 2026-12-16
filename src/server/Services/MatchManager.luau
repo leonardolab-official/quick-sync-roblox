@@ -109,7 +109,8 @@ local function teleportPlayerToLobby(player: Player, offsetIdx: number)
 	if not character then
 		return
 	end
-	AvatarDressService.restoreLobbyAppearance(player)
+	local tieHex = DataService.getEquippedTieHex(player)
+	AvatarDressService.restoreLobbyAppearance(player, tieHex)
 	local sp = OfficeLayoutConfig.Lobby.spawnPoint
 	local col = (offsetIdx - 1) % 5
 	local row = math.floor((offsetIdx - 1) / 5)
@@ -124,6 +125,7 @@ local function updateVotePadDisplays()
 		end
 	end
 
+	local isSolo = (#Players:GetPlayers() <= 1)
 	for _, inst in ipairs(CollectionService:GetTagged(GameConfig.Tags.VotePad)) do
 		local pid = inst:GetAttribute("PadId")
 		if typeof(pid) == "number" and voteChoices[pid] then
@@ -131,10 +133,45 @@ local function updateVotePadDisplays()
 			local sg = inst:FindFirstChild("PadDisplay")
 			local lbl = if sg then sg:FindFirstChild("VoteLabel") else nil
 			if lbl and lbl:IsA("TextLabel") then
-				lbl.Text = `{choice.titleEn}\n({counts[pid] or 0} Votes)`
+				local footer = if isSolo
+					then (if counts[pid] > 0 then "STARTING..." else "STEP TO START!")
+					else `({counts[pid] or 0} Votes)`
+				lbl.Text = `{choice.titleEn}\n{footer}`
 			end
 		end
 	end
+end
+
+local function applyWinningVoteOrCurrent()
+	if #voteChoices == 0 then
+		currentLevel = LevelsConfig.List[currentDayIndex]
+		currentMutator = LevelsConfig.Mutators.standard
+		return
+	end
+	local tallies = { 0, 0, 0 }
+	local anyVote = false
+	for _, pid in pairs(playerVotes) do
+		if tallies[pid] ~= nil then
+			tallies[pid] += 1
+			anyVote = true
+		end
+	end
+	if not anyVote then
+		currentLevel = LevelsConfig.List[currentDayIndex]
+		currentMutator = LevelsConfig.Mutators.standard
+		return
+	end
+	local winPad = 1
+	if tallies[2] > tallies[winPad] then
+		winPad = 2
+	end
+	if tallies[3] > tallies[winPad] then
+		winPad = 3
+	end
+	local winner = voteChoices[winPad] or voteChoices[1]
+	currentLevel = LevelsConfig.ById[winner.dayId] or LevelsConfig.List[1]
+	currentMutator = LevelsConfig.Mutators[winner.mutatorId] or LevelsConfig.Mutators.standard
+	currentDayIndex = currentLevel.index
 end
 
 local function bindPhysicalVotePads()
@@ -143,15 +180,22 @@ local function bindPhysicalVotePads()
 			local pid = inst:GetAttribute("PadId")
 			if typeof(pid) == "number" then
 				inst.Touched:Connect(function(hit)
-					if phase ~= "Voting" then
+					if phase ~= "Voting" and phase ~= "Intermission" then
 						return
 					end
 					local character = hit:FindFirstAncestorOfClass("Model")
 					local player = if character then Players:GetPlayerFromCharacter(character) else nil
-					if player and playerVotes[player.UserId] ~= pid then
-						playerVotes[player.UserId] = pid
+					if player then
 						afkBenchedUsers[player.UserId] = nil -- Moving onto a vote pad clears AFK!
-						updateVotePadDisplays()
+						if playerVotes[player.UserId] ~= pid then
+							playerVotes[player.UserId] = pid
+							updateVotePadDisplays()
+						end
+						-- In 1-player mode, stepping onto any Shift Pad starts that shift right away!
+						if #Players:GetPlayers() <= 1 and phaseTimer > 0.8 then
+							phaseTimer = 0.8
+							broadcastMatchState()
+						end
 					end
 				end)
 			end
@@ -477,7 +521,7 @@ local function finishShiftAndShowPodium()
 	end
 
 	for idx, p in ipairs(Players:GetPlayers()) do
-		AvatarDressService.restoreLobbyAppearance(p)
+		AvatarDressService.restoreLobbyAppearance(p, DataService.getEquippedTieHex(p))
 		local placedOnPodium = false
 		for pRank = 1, math.min(3, #placements) do
 			if placements[pRank].escaped and placements[pRank].userId == p.UserId then
@@ -539,8 +583,75 @@ local function checkAllActiveEscaped(): boolean
 	return activeNonAfk > 0 and unescapedNonAfk == 0
 end
 
+function MatchManager.onClientReady(player: Player)
+	if not player.Parent then
+		return
+	end
+	broadcastMatchState()
+	local activeEntry = ObjectiveService.getRacer(player)
+	if activeEntry then
+		ObjectiveService.syncAssignmentToClient(activeEntry)
+		if activeEntry.escaped and activeEntry.escapeRank then
+			Remotes.Reliable("PlayerStatusSync"):FireClient(
+				player,
+				player.UserId,
+				"Escaped",
+				activeEntry.escapeTimeSec or matchClockSec,
+				activeEntry.escapeRank
+			)
+		end
+	end
+end
+
+function MatchManager.handleMatchControl(player: Player, command: string, _arg: string?)
+	if not player.Parent then
+		return
+	end
+
+	if command == "StartNow" then
+		if phase == "Intermission" or phase == "Voting" or phase == "Podium" then
+			applyWinningVoteOrCurrent()
+			local total = #Players:GetPlayers() + BotRunnerService.getDesiredBotCount(#Players:GetPlayers())
+			startShift(total <= 1)
+		end
+	elseif command == "StartWithBots" then
+		if not ShopService.canManageBots(player) then
+			return
+		end
+		BotRunnerService.setBotFillEnabled(true, 8)
+		for _, p in ipairs(Players:GetPlayers()) do
+			ShopService.syncToClient(
+				p,
+				"✓ Starting 8-Bot Office Race!",
+				"✓ 立即開始 8 人 AI 同事競賽！"
+			)
+		end
+		if phase == "Intermission" or phase == "Voting" or phase == "Podium" or (phase == "SoloTrial" and #Players:GetPlayers() <= 1) then
+			ObjectiveService.clearRacers()
+			applyWinningVoteOrCurrent()
+			startShift(false)
+		end
+	elseif command == "ReturnToLobby" then
+		-- Allows a solo player in SoloTrial to pop straight back into Break Room Lobby / PAYCHECK.EXE anytime!
+		if #Players:GetPlayers() <= 1 and (phase == "SoloTrial" or phase == "SeatedIntro") then
+			ObjectiveService.clearRacers()
+			ShopService.clearCubicleDecor()
+			AIService.setLobbyIdleMode()
+			BotRunnerService.parkOrClearBots(false)
+			phase = "Intermission"
+			phaseTimer = 25.0
+			rollVoteOptions()
+			for idx, p in ipairs(Players:GetPlayers()) do
+				teleportPlayerToLobby(p, idx)
+			end
+			broadcastMatchState()
+		end
+	end
+end
+
 function MatchManager.init()
 	bindPhysicalVotePads()
+	rollVoteOptions()
 	AIService.setLobbyIdleMode()
 
 	ShopService.bindBotFillCallbacks(BotRunnerService.isBotFillEnabled, function(enabled: boolean)
@@ -595,11 +706,13 @@ function MatchManager.init()
 				else (if activeEntry.seatYaw == math.pi then activeEntry.seatZ - 1.2 else activeEntry.seatZ + 1.2)
 			ObjectiveService.teleportRacer(activeEntry, activeEntry.seatX, 3.0, scootZ, activeEntry.seatYaw)
 			ObjectiveService.recomputeMobility(activeEntry)
+			ObjectiveService.syncAssignmentToClient(activeEntry)
 			local tieHex = DataService.getEquippedTieHex(player)
 			AvatarDressService.applyRaceDressCode(player, activeEntry.seatId, tieHex, function()
 				local liveEntry = ObjectiveService.getRacer(player)
 				if liveEntry and not liveEntry.escaped then
 					ObjectiveService.recomputeMobility(liveEntry)
+					ObjectiveService.syncAssignmentToClient(liveEntry)
 				end
 			end)
 		else
@@ -688,6 +801,19 @@ function MatchManager.init()
 		local shouldSyncClock = stateBroadcastAccum >= 0.5
 		if shouldSyncClock then
 			stateBroadcastAccum = 0.0
+			-- Safety net: rescue any Lobby/Spectator player if they ever dip below floor Y = -2.0
+			for idx, p in ipairs(Players:GetPlayers()) do
+				local char = p.Character
+				local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+				if hrp and hrp:IsA("BasePart") and hrp.Position.Y < -2.0 then
+					local activeRacer = ObjectiveService.getRacer(p)
+					if activeRacer and not activeRacer.escaped then
+						ObjectiveService.teleportRacer(activeRacer, activeRacer.seatX, 3.0, activeRacer.seatZ, activeRacer.seatYaw)
+					else
+						teleportPlayerToLobby(p, idx)
+					end
+				end
+			end
 		end
 
 		local playerCount = #Players:GetPlayers()
@@ -700,21 +826,25 @@ function MatchManager.init()
 		local fastSoak = BotRunnerService.isFastIntermission()
 
 		if phase == "Intermission" then
-			-- Zero idle wait for solo players or fast-soak mode!
-			local capWait = if fastSoak then 1.5 elseif totalParticipants == 1 then 2.5 else phaseTimer
+			-- 12s comfortable Break Room window for solo players (instant start via Shift Pad or [▶ START]!)
+			local capWait = if fastSoak then 1.5 elseif totalParticipants == 1 then 12.0 else phaseTimer
 			if phaseTimer > capWait then
 				phaseTimer = capWait
 			end
 			phaseTimer -= dt
 			if phaseTimer <= 0 then
 				if totalParticipants == 1 or (playerCount == 0 and BotRunnerService.isSoakModeActive()) then
-					-- Headless 8-bot soak cycles Mon->Fri deterministically (with occasional chaos mutators!)
-					currentLevel = LevelsConfig.List[currentDayIndex]
-					if playerCount == 0 and (currentDayIndex == 4 or math.random() < 0.30) then
-						local mutPool = { "standard", "mugMayhem", "nightShift", "crunchTime", "overtimePanic" }
-						currentMutator = LevelsConfig.Mutators[mutPool[math.random(1, #mutPool)]]
+					if playerCount == 0 then
+						-- Headless 8-bot soak cycles Mon->Fri deterministically (with occasional chaos mutators!)
+						currentLevel = LevelsConfig.List[currentDayIndex]
+						if currentDayIndex == 4 or math.random() < 0.30 then
+							local mutPool = { "standard", "mugMayhem", "nightShift", "crunchTime", "overtimePanic" }
+							currentMutator = LevelsConfig.Mutators[mutPool[math.random(1, #mutPool)]]
+						else
+							currentMutator = LevelsConfig.Mutators.standard
+						end
 					else
-						currentMutator = LevelsConfig.Mutators.standard
+						applyWinningVoteOrCurrent()
 					end
 					startShift(totalParticipants == 1)
 				else
@@ -729,25 +859,7 @@ function MatchManager.init()
 		elseif phase == "Voting" then
 			phaseTimer -= dt
 			if phaseTimer <= 0 then
-				-- Tally physical floor pad votes
-				local tallies = { 0, 0, 0 }
-				for _, pid in pairs(playerVotes) do
-					if tallies[pid] ~= nil then
-						tallies[pid] += 1
-					end
-				end
-				local winPad = 1
-				if tallies[2] > tallies[winPad] then
-					winPad = 2
-				end
-				if tallies[3] > tallies[winPad] then
-					winPad = 3
-				end
-				local winner = voteChoices[winPad] or voteChoices[1]
-				currentLevel = LevelsConfig.ById[winner.dayId] or LevelsConfig.List[1]
-				currentMutator = LevelsConfig.Mutators[winner.mutatorId] or LevelsConfig.Mutators.standard
-				currentDayIndex = currentLevel.index
-
+				applyWinningVoteOrCurrent()
 				startShift(totalParticipants == 1)
 			elseif shouldSyncClock then
 				broadcastMatchState()
@@ -761,6 +873,7 @@ function MatchManager.init()
 					activeCount += 1
 				end
 				phase = if activeCount <= 1 then "SoloTrial" else "Racing"
+				ObjectiveService.syncAllAssignments()
 				broadcastMatchState()
 			end
 		elseif phase == "Racing" or phase == "SoloTrial" then
@@ -824,6 +937,7 @@ function MatchManager.init()
 			if phaseTimer <= 0 then
 				phase = "Intermission"
 				phaseTimer = if fastSoak then 1.5 else GameConfig.IntermissionSec
+				rollVoteOptions()
 				broadcastMatchState()
 			elseif shouldSyncClock then
 				broadcastMatchState()

@@ -29,12 +29,12 @@ local STRINGS = {
 		},
 
 		phase = {
-			Intermission = "BREAK ROOM — NEXT SHIFT SOON",
-			Voting = "STEP ON A PAD TO VOTE NEXT SHIFT!",
+			Intermission = "BREAK ROOM — STEP ON A PAD OR CLICK [▶ START]",
+			Voting = "STEP ON A PAD TO PICK NEXT SHIFT!",
 			SeatedIntro = "17:59 — GET READY TO CLOCK OUT...",
 			Racing = "18:00 — SLIP OUT OF THE OFFICE!",
 			Podium = "SHIFT COMPLETE — ELEVATOR RESULTS",
-			SoloTrial = "18:00 — SOLO TIME TRIAL (WAITING FOR COWORKERS)",
+			SoloTrial = "18:00 — SOLO SHIFT LIVE! DO TASK & EXIT TOP!",
 		},
 
 		ftue = {
@@ -119,12 +119,12 @@ local STRINGS = {
 		},
 
 		phase = {
-			Intermission = "茶水間休息 — 準備下一更",
+			Intermission = "茶水間休息 — 企上投票格或按 [▶ 開波]",
 			Voting = "企上投票格揀下一日！",
 			SeatedIntro = "17:59 — 扮工倒數準備閃人...",
 			Racing = "18:00 — 準時執嘢閃人！",
 			Podium = "收工結算 — 電梯大堂榜",
-			SoloTrial = "18:00 — 單人計時練習 (等緊同事入嚟)",
+			SoloTrial = "18:00 — 單人收工計時賽：做埋手尾衝出南門！",
 		},
 
 		ftue = {

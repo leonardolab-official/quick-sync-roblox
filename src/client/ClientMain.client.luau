@@ -73,6 +73,10 @@ Remotes.Reliable("MatchState").OnClientEvent:Connect(function(data: any)
 	ClientState.radioX = tonumber(data.radioX) or 0
 	ClientState.radioZ = tonumber(data.radioZ) or 0
 
+	if ClientState.phase == "Podium" and prevPhase ~= "Podium" then
+		ClientState.podiumDismissed = false
+	end
+
 	if ClientState.phase == "Intermission" or ClientState.phase == "Voting" or ClientState.phase == "Podium" then
 		ClientState.isActiveRacer = false
 		ClientState.isEscaped = false
@@ -201,6 +205,16 @@ Remotes.Reliable("ShopStateSync").OnClientEvent:Connect(function(data: any)
 	ClientState.shop.canManageBots = data.canManageBots == true
 	ClientState.shop.botFillEnabled = data.botFillEnabled == true
 	ClientState.shop.queuedMutatorId = if typeof(data.queuedMutatorId) == "string" then data.queuedMutatorId else nil
+
+	local isZh = (ClientState.locale == "zh-HK")
+	local fb = if isZh and typeof(data.feedbackZh) == "string"
+		then data.feedbackZh
+		elseif typeof(data.feedbackEn) == "string" then data.feedbackEn
+		else nil
+	if fb and fb ~= "" then
+		ClientState.shopStatusMessage = fb
+		ClientState.pushToast(fb, 3.0)
+	end
 	ShopHudController.refresh()
 end)
 
@@ -255,6 +269,9 @@ Remotes.Reliable("ChallengeStateSync").OnClientEvent:Connect(function(data: any)
 				ClientState.pushToast(msg, 3.8)
 			end
 		elseif b.kind == "claimed" then
+			local msg = if isZh then `✓ 已領取任務獎金 +${bucks}！` else `✓ Claimed Challenge Reward +${bucks}!`
+			ClientState.shopStatusMessage = msg
+			ClientState.pushToast(msg, 3.0)
 			AudioLightingController.playUiSfx("objective")
 		end
 	end
@@ -262,7 +279,8 @@ Remotes.Reliable("ChallengeStateSync").OnClientEvent:Connect(function(data: any)
 	ShopHudController.refresh()
 end)
 
--- Local smooth clock & status countdown interpolation between server pulses
+-- Local smooth clock, status countdown interpolation & self-healing assignment sync
+local resyncCheckAccum = 0.0
 RunService.Heartbeat:Connect(function(dt: number)
 	if ClientState.phase == "Racing" or ClientState.phase == "SoloTrial" then
 		ClientState.clockSec += dt
@@ -271,6 +289,25 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	elseif ClientState.phase == "Intermission" or ClientState.phase == "Voting" or ClientState.phase == "Podium" then
 		ClientState.phaseTimer = math.max(0, ClientState.phaseTimer - dt)
+	end
+
+	-- Self-healing guard: if client booted mid-SeatedIntro/SoloTrial and missed initial PersonalAssignment
+	if
+		(ClientState.phase == "SeatedIntro" or ClientState.phase == "Racing" or ClientState.phase == "SoloTrial")
+		and ClientState.assignedStation == nil
+		and not ClientState.isEscaped
+	then
+		resyncCheckAccum += dt
+		if resyncCheckAccum >= 1.5 then
+			resyncCheckAccum = 0.0
+			local char = LocalPlayer.Character
+			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if hrp and hrp:IsA("BasePart") and hrp.Position.Z > 1.0 then
+				Remotes.Reliable("ClientReadyReq"):FireServer()
+			end
+		end
+	else
+		resyncCheckAccum = 0.0
 	end
 
 	if ClientState.detentionLeft > 0 then
@@ -301,4 +338,7 @@ InputController.init()
 HudController.init()
 ShopHudController.init()
 
-print("[QuickSync] Client booted successfully (v3 Live-Ops & Animation Spec).")
+-- 4. Notify server that all client listeners & UI controllers are ready for authoritative sync!
+Remotes.Reliable("ClientReadyReq"):FireServer()
+
+print("[QuickSync] Client booted successfully (v5 Live Handshake, Sealed Bounds & Responsive Shop).")

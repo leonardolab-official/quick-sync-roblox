@@ -91,7 +91,7 @@ local ClientState = {
 
 	-- Win95 Paycheck Shop, Cubicle Decor, VIP Passes & Chaos Host State
 	shop = {
-		paycheckBucks = 150,
+		paycheckBucks = 450,
 		ownedItems = {
 			tie_classic_navy = true,
 			skin_default = true,
@@ -111,6 +111,8 @@ local ClientState = {
 		queuedMutatorId = nil :: string?,
 	},
 	shopWindowOpen = false,
+	shopStatusMessage = "" :: string,
+	podiumDismissed = false,
 
 	-- Daily/Weekly Shift Challenges & Roblox BadgeService Milestones
 	challenges = {

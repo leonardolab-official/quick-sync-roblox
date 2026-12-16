@@ -99,9 +99,52 @@ function HudController.init()
 	local hudGui = Instance.new("ScreenGui")
 	hudGui.Name = "QS_Win95Hud"
 	hudGui.ResetOnSpawn = false
+	hudGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	hudGui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 	hudGui.DisplayOrder = 5
 	hudGui.Parent = playerGui
+
+	-- Solo Shift Quick Bar (Top-Left above MidLeftStack, visible only during SoloTrial so solo players can open Shop or launch 8-Bot Race anytime!)
+	local soloBar = Instance.new("Frame")
+	soloBar.Name = "SoloControlBar"
+	soloBar.Position = UDim2.fromOffset(10, 8)
+	soloBar.Size = UDim2.fromOffset(228, 30)
+	soloBar.BackgroundTransparency = 1
+	soloBar.Visible = false
+	soloBar.Parent = hudGui
+
+	local returnLobbyBtn = Instance.new("TextButton")
+	returnLobbyBtn.Name = "ReturnLobbyBtn"
+	returnLobbyBtn.Size = UDim2.fromOffset(112, 28)
+	returnLobbyBtn.BackgroundColor3 = WIN_NOTE
+	returnLobbyBtn.BorderSizePixel = 2
+	returnLobbyBtn.BorderColor3 = WIN_DARK
+	returnLobbyBtn.Font = Enum.Font.GothamBlack
+	returnLobbyBtn.TextSize = 10
+	returnLobbyBtn.TextColor3 = WIN_DARK
+	returnLobbyBtn.Text = if isZh then "↩ 茶水間 · 商店" else "↩ LOBBY / SHOP"
+	returnLobbyBtn.Parent = soloBar
+
+	returnLobbyBtn.Activated:Connect(function()
+		Remotes.Reliable("MatchControlReq"):FireServer("ReturnToLobby")
+	end)
+
+	local quickBotsBtn = Instance.new("TextButton")
+	quickBotsBtn.Name = "QuickBotsBtn"
+	quickBotsBtn.Position = UDim2.fromOffset(118, 0)
+	quickBotsBtn.Size = UDim2.fromOffset(110, 28)
+	quickBotsBtn.BackgroundColor3 = Color3.fromHex("#8CE99A")
+	quickBotsBtn.BorderSizePixel = 2
+	quickBotsBtn.BorderColor3 = WIN_DARK
+	quickBotsBtn.Font = Enum.Font.GothamBlack
+	quickBotsBtn.TextSize = 10
+	quickBotsBtn.TextColor3 = WIN_DARK
+	quickBotsBtn.Text = if isZh then "▶ 8人AI競賽" else "▶ RACE 8 BOTS"
+	quickBotsBtn.Parent = soloBar
+
+	quickBotsBtn.Activated:Connect(function()
+		Remotes.Reliable("MatchControlReq"):FireServer("StartWithBots")
+	end)
 
 	-- Top-Center Mechanical Flip Clock + Phase / Cutoff Ticker
 	local topCenter = Instance.new("Frame")
@@ -241,18 +284,19 @@ function HudController.init()
 	task2Label.Text = `[ ] {loc.reachExit}`
 	task2Label.Parent = checkField
 
-	local heldBadge = Instance.new("TextLabel")
+	local heldBadge = Instance.new("TextButton")
 	heldBadge.Position = UDim2.fromOffset(0, 126)
 	heldBadge.Size = UDim2.new(1, 0, 0, 28)
-	heldBadge.BackgroundColor3 = WIN_NOTE
-	heldBadge.BorderSizePixel = 1
+	heldBadge.BackgroundColor3 = Color3.fromHex("#FFE14A")
+	heldBadge.BorderSizePixel = 2
 	heldBadge.BorderColor3 = WIN_DARK
 	heldBadge.Font = Enum.Font.GothamBlack
-	heldBadge.TextSize = 12
+	heldBadge.TextSize = 11
 	heldBadge.TextColor3 = WIN_DARK
 	heldBadge.Text = ""
 	heldBadge.Visible = false
 	heldBadge.Parent = leftStack
+	heldBadge.Activated:Connect(InputController.triggerThrow)
 
 	-- Center Toast, Context Prompt & FTUE Hint Banner
 	local centerNotes = Instance.new("Frame")
@@ -538,6 +582,27 @@ function HudController.init()
 	podiumModal.Parent = hudGui
 
 	local podiumTitle = makeTitleBar(podiumModal, "18:00 SHIFT RESULTS — ELEVATOR PODIUM", WIN_NAVY)
+
+	local podiumCloseBtn = Instance.new("TextButton")
+	podiumCloseBtn.Name = "ClosePodiumBtn"
+	podiumCloseBtn.AnchorPoint = Vector2.new(1, 0)
+	podiumCloseBtn.Position = UDim2.new(1, -5, 0, 4)
+	podiumCloseBtn.Size = UDim2.fromOffset(28, 20)
+	podiumCloseBtn.BackgroundColor3 = Color3.fromHex("#D93829")
+	podiumCloseBtn.BorderSizePixel = 1
+	podiumCloseBtn.BorderColor3 = WIN_DARK
+	podiumCloseBtn.Font = Enum.Font.GothamBlack
+	podiumCloseBtn.TextSize = 12
+	podiumCloseBtn.TextColor3 = Color3.new(1, 1, 1)
+	podiumCloseBtn.Text = "✕"
+	podiumCloseBtn.ZIndex = 3
+	podiumCloseBtn.Parent = podiumModal
+
+	podiumCloseBtn.Activated:Connect(function()
+		ClientState.podiumDismissed = true
+		podiumModal.Visible = false
+	end)
+
 	local podiumBody = Instance.new("TextLabel")
 	podiumBody.Position = UDim2.fromOffset(10, 32)
 	podiumBody.Size = UDim2.new(1, -20, 1, -42)
@@ -595,6 +660,7 @@ function HudController.init()
 		if typeof(data) ~= "table" then
 			return
 		end
+		ClientState.podiumDismissed = false
 		podiumTitle.Text = `  {string.upper(tostring(data.dayNameEn or "SHIFT"))} — ELEVATOR RESULTS`
 		local lines: { string } = {}
 		if typeof(data.placements) == "table" then
@@ -623,10 +689,11 @@ function HudController.init()
 		local now = os.clock()
 		local inRace = (ClientState.phase == "Racing" or ClientState.phase == "SoloTrial" or ClientState.phase == "SeatedIntro")
 
-		if ClientState.phase ~= "Podium" then
+		if ClientState.phase ~= "Podium" or ClientState.podiumDismissed then
 			podiumModal.Visible = false
 		end
 		inviteBtn.Visible = not inRace
+		soloBar.Visible = (ClientState.phase == "SoloTrial") and ClientState.isActiveRacer and (not ClientState.isEscaped)
 
 		-- Vignette
 		vignetteFrame.BackgroundTransparency = 1.0 - math.clamp(ClientState.spotTension * 0.55, 0, 0.55)
@@ -694,12 +761,13 @@ function HudController.init()
 		end
 		task2Label.Text = `{if ClientState.isEscaped then "[✓]" else "[ ]"} {loc.reachExit}`
 
-		-- Held Item Badge
+		-- Held Item Badge (clickable to throw!)
 		if ClientState.heldItemId then
 			local pSpec = PropsConfig.PickupById[ClientState.heldItemId]
 			if pSpec then
 				local itemName = if isZh then pSpec.nameZh else pSpec.nameEn
-				heldBadge.Text = `{loc.holdingPrefix}{itemName}`
+				local throwHint = if isZh then "[撳掣/F 掟出]" else "[CLICK / F]"
+				heldBadge.Text = `{loc.holdingPrefix}{itemName} {throwHint}`
 				heldBadge.Visible = true
 			end
 		else

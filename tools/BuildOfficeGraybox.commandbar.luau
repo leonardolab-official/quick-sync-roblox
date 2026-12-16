@@ -180,7 +180,8 @@ else
 		return addSolid(solids, id, (x1 + x2) * 0.5, z, math.abs(x2 - x1), thick or 0.8, h, kind, hex or "#F4EEE3", 0)
 	end
 
-	-- Main Carpet & Zone Rugs (132 x 88 studs)
+	-- Main Carpet, Safety Floor & Zone Rugs (132 x 88 studs)
+	makePart(floors, "SafetyCatchFloor", Vector3.new(320, 4, 260), CFrame.new(66, -2.5, 25), "#8A837C", Enum.Material.SmoothPlastic, 1, true, false)
 	makePart(floors, "OfficeCarpet", Vector3.new(136, 1, 92), CFrame.new(66, -0.5, 44), "#B3AA9E", Enum.Material.Fabric, 0, true, true)
 	makePart(floors, "CorridorRunner", Vector3.new(118, 0.06, 6.2), CFrame.new(65.8, 0.02, 30.5), "#A89F93", Enum.Material.Fabric, 0, false, false)
 	makePart(floors, "LobbyWoodFloor", Vector3.new(41, 0.06, 24.5), CFrame.new(22.0, 0.02, 13.4), "#D9C3A2", Enum.Material.WoodPlanks, 0, false, false)
@@ -297,10 +298,15 @@ else
 		CollectionService:AddTag(sm, "QS_PlayerSeat")
 	end
 
-	-- Break Room / Elevator Lobby Hub (Z: -38 .. -2)
+	-- Break Room / Elevator Lobby Hub (Z: -38 .. +0.7, hermetically sealed!)
 	local lobbyRoot = Instance.new("Folder")
 	lobbyRoot.Name = "BreakRoomLobby"
-	makePart(lobbyRoot, "LobbyFloor", Vector3.new(112, 1, 36), CFrame.new(66, -0.5, -20), "#C8BFA8", Enum.Material.Marble, 0, true, true)
+	makePart(lobbyRoot, "LobbyFloor", Vector3.new(140, 1, 46), CFrame.new(66, -0.5, -19), "#C8BFA8", Enum.Material.Marble, 0, true, true)
+	makePart(lobbyRoot, "LobbyBackWall", Vector3.new(113.6, 9.5, 1.2), CFrame.new(66.0, 4.75, -38.0), "#E4D5BC", Enum.Material.SmoothPlastic, 0, true, true)
+	makePart(lobbyRoot, "LobbyWestWall", Vector3.new(1.2, 9.5, 39.7), CFrame.new(10.0, 4.75, -18.55), "#E4D5BC", Enum.Material.SmoothPlastic, 0, true, true)
+	makePart(lobbyRoot, "LobbyEastWall", Vector3.new(1.2, 9.5, 39.7), CFrame.new(122.0, 4.75, -18.55), "#E4D5BC", Enum.Material.SmoothPlastic, 0, true, true)
+	makePart(lobbyRoot, "LobbyExitGlassDoors", Vector3.new(12.2, 9.5, 0.6), CFrame.new(22.5, 4.75, 0.0), "#9EC8DC", Enum.Material.Glass, 0.55, true, false)
+
 	local sp = Instance.new("SpawnLocation")
 	sp.Name = "LobbySpawn"
 	sp.Anchored = true
@@ -323,7 +329,7 @@ else
 	addSolid(lobbyRoot, "lobby-practice-sofa", 104.0, -20.0, 11.0, 2.8, 3.4, "low", "#8D4C3A")
 	makePart(lobbyRoot, "CrtLeaderboardScreen", Vector3.new(26.0, 4.4, 0.35), CFrame.new(46.0, 2.55, -37.15), "#0B1114", Enum.Material.SmoothPlastic, 0, false, false)
 	local kiosk = makePart(lobbyRoot, "PaycheckShopKiosk", Vector3.new(5.5, 4.6, 3.5), CFrame.new(18.5, 2.3, -24.0), "#C0C0C0", Enum.Material.SmoothPlastic, 0, true, true)
-	kiosk.CanTouch = true
+	kiosk.CanTouch = false
 	kiosk:SetAttribute("IsShopKiosk", true)
 
 	mapRoot.Parent = workspace

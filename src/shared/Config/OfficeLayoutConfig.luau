@@ -310,10 +310,10 @@ local ROOM_SIGNS = {
 	{ text = "BOSS / 老細房", x = 112.0, y = 6.8, z = 61.0 },
 }
 
--- Physical Break Room / Elevator Lobby Hub (Z: -38 .. -2, north of South Exit on screen)
+-- Physical Break Room / Elevator Lobby Hub (Z: -38 .. +0.7, flush with South Exit wall)
 local LOBBY_SPEC = {
 	center = { x = 66.0, z = -20.0 },
-	bounds = { minX = 10.0, maxX = 122.0, minZ = -38.0, maxZ = -2.0 },
+	bounds = { minX = 10.0, maxX = 122.0, minZ = -38.0, maxZ = 0.7 },
 	spawnPoint = { x = 44.0, z = -18.0 },
 	votePads = {
 		{ padId = 1, x = 32.0, z = -28.0, w = 10.0, d = 8.0, colorHex = "#5B8DEF" },

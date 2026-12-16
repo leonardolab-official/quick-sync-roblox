@@ -68,8 +68,8 @@ end
 
 local function makeDefaultProfile(): PlayerProfile
 	return {
-		schemaVersion = 4,
-		paycheckBucks = 150, -- Starter Paycheck so new hires can try the Tie/Bonsai shop right away!
+		schemaVersion = 5,
+		paycheckBucks = 450, -- Starter Paycheck so new hires can test Ties, Skins, Desk Decor & Victory Poses right away!
 		matchesPlayed = 0,
 		wins = 0,
 		onboardingStep = 0,
@@ -138,10 +138,14 @@ function DataService.loadProfile(player: Player): PlayerProfile
 			return profileStore:GetAsync(`u_{player.UserId}`)
 		end)
 		if ok and typeof(loaded) == "table" then
+			local loadedSchema = tonumber(loaded.schemaVersion) or 1
 			data.paycheckBucks = tonumber(loaded.paycheckBucks) or data.paycheckBucks
 			data.matchesPlayed = tonumber(loaded.matchesPlayed) or 0
 			data.wins = tonumber(loaded.wins) or 0
 			data.onboardingStep = tonumber(loaded.onboardingStep) or 0
+			if loadedSchema < 5 and data.matchesPlayed == 0 and data.paycheckBucks < 450 then
+				data.paycheckBucks = 450
+			end
 
 			if typeof(loaded.bestTimes) == "table" then
 				for k, v in pairs(loaded.bestTimes) do
@@ -239,6 +243,12 @@ function DataService.getEquippedTieHex(player: Player): string
 	local prof = DataService.getProfile(player)
 	local item = ShopConfig.ItemById[prof.equipped.tieId]
 	return if item then item.previewHex else "#1A3A6B"
+end
+
+function DataService.getEquippedThrowableSkinHex(player: Player): string
+	local prof = DataService.getProfile(player)
+	local item = ShopConfig.ItemById[prof.equipped.throwableSkinId]
+	return if item then item.previewHex else "#F7F5EE"
 end
 
 function DataService.isFtueGuided(player: Player): boolean

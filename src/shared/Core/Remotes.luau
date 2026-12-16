@@ -35,6 +35,8 @@ local RELIABLE_NAMES = {
 	"PlayerAnimEvent", -- Server -> All: userId, animKey, durationSec
 	"ChallengeStateSync", -- Server -> Client: dayBucket, weekBucket, dailyProgress, dailyClaimed, weeklyProgress, weeklyClaimed, earnedBadges, eventBanner
 	"ChallengeActionReq", -- Client -> Server: actionType ("ClaimDaily" | "ClaimWeekly"), challengeId
+	"ClientReadyReq", -- Client -> Server: fired after all client controllers & remote listeners finish booting
+	"MatchControlReq", -- Client -> Server: command ("StartNow" | "StartWithBots" | "ReturnToLobby"), arg
 }
 
 local UNRELIABLE_NAMES = {

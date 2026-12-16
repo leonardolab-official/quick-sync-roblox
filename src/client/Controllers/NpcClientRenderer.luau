@@ -414,16 +414,84 @@ function NpcClientRenderer.init()
 		for _, ring in ipairs(CollectionService:GetTagged(GameConfig.Tags.ObjectiveStation)) do
 			if ring:IsA("BasePart") then
 				local stId = ring:GetAttribute("StationId")
+				local stSpec = ClientState.assignedStation
 				local isMine = ClientState.isActiveRacer
 					and not ClientState.objectiveDone
-					and ClientState.assignedStation ~= nil
-					and ClientState.assignedStation.id == stId
-				if isMine then
+					and stSpec ~= nil
+					and stSpec.id == stId
+
+				local taskPrompt = ring:FindFirstChild("QS_LocalTaskPrompt") :: ProximityPrompt?
+				local taskBill = ring:FindFirstChild("QS_LocalTaskBillboard") :: BillboardGui?
+
+				if isMine and stSpec then
 					local pulse = 4.4 + math.sin(now * 5.2) * 0.85
 					ring.Transparency = 0.15
 					ring.Size = Vector3.new(0.18, pulse, pulse)
+
+					if not taskPrompt then
+						local pp = Instance.new("ProximityPrompt")
+						pp.Name = "QS_LocalTaskPrompt"
+						pp.HoldDuration = 0
+						pp.KeyboardKeyCode = Enum.KeyCode.E
+						pp.GamepadKeyCode = Enum.KeyCode.ButtonX
+						pp.ClickablePrompt = true
+						pp.RequiresLineOfSight = false
+						pp.MaxActivationDistance = 7.5
+						pp.Triggered:Connect(function(who: Player)
+							if who == LocalPlayer and ClientState.assignedStation and not ClientState.objectiveDone then
+								Remotes.Reliable("RequestInteract"):FireServer("objective", ClientState.assignedStation.id)
+							end
+						end)
+						pp.Parent = ring
+						taskPrompt = pp
+					end
+					if taskPrompt then
+						local isZh = (ClientState.locale == "zh-HK")
+						taskPrompt.ObjectText = if isZh then "收工手尾" else "18:00 TASK"
+						taskPrompt.ActionText = if isZh then stSpec.promptZh else stSpec.promptEn
+						taskPrompt.Enabled = true
+					end
+
+					if not taskBill then
+						local bb = Instance.new("BillboardGui")
+						bb.Name = "QS_LocalTaskBillboard"
+						bb.Size = UDim2.fromOffset(148, 34)
+						bb.StudsOffset = Vector3.new(0, 4.4, 0)
+						bb.AlwaysOnTop = true
+						bb.MaxDistance = 120
+						bb.Parent = ring
+
+						local pill = Instance.new("TextLabel")
+						pill.Name = "TaskPill"
+						pill.Size = UDim2.fromScale(1, 1)
+						pill.BackgroundColor3 = Color3.fromHex("#FFE14A")
+						pill.BorderSizePixel = 0
+						pill.Font = Enum.Font.GothamBlack
+						pill.TextSize = 12
+						pill.TextColor3 = Color3.fromHex("#0A0A0A")
+						pill.Parent = bb
+						Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 6)
+						local stStroke = Instance.new("UIStroke", pill)
+						stStroke.Color = Color3.fromHex("#0A0A0A")
+						stStroke.Thickness = 2
+						taskBill = bb
+					end
+					if taskBill then
+						local pill = taskBill:FindFirstChild("TaskPill")
+						if pill and pill:IsA("TextLabel") then
+							local isZh = (ClientState.locale == "zh-HK")
+							pill.Text = `▼ {if isZh then stSpec.hudZh else stSpec.hudEn}`
+						end
+						taskBill.Enabled = true
+					end
 				else
 					ring.Transparency = 1.0
+					if taskPrompt then
+						taskPrompt.Enabled = false
+					end
+					if taskBill then
+						taskBill.Enabled = false
+					end
 				end
 			end
 		end
