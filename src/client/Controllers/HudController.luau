@@ -27,8 +27,10 @@ local OfficeLayoutConfig = require(Shared.Config.OfficeLayoutConfig)
 local PropsConfig = require(Shared.Config.PropsConfig)
 local Remotes = require(Shared.Core.Remotes)
 
+local AudioLightingController = require(script.Parent.AudioLightingController)
 local ClientState = require(script.Parent.ClientState)
 local InputController = require(script.Parent.InputController)
+local ShopHudController = require(script.Parent.ShopHudController)
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -37,6 +39,7 @@ local WIN_FIELD = Color3.fromHex("#FFFFFF")
 local WIN_NOTE = Color3.fromHex("#FFFFE1")
 local WIN_NAVY = Color3.fromHex("#000080")
 local WIN_GREEN = Color3.fromHex("#006633")
+local WIN_READY = Color3.fromHex("#8CE99A")
 local WIN_ALERT = Color3.fromHex("#C81E1E")
 local WIN_DARK = Color3.fromHex("#0A0A0A")
 
@@ -76,8 +79,7 @@ end
 
 function HudController.init()
 	local playerGui = LocalPlayer:WaitForChild("PlayerGui")
-	local isZh = (ClientState.locale == "zh-HK")
-	local loc = Localization.getTable(ClientState.locale)
+	local initLoc = Localization.getTable(ClientState.locale)
 
 	-- 1. Fullscreen Red Tension Vignette (FullScreen inset)
 	local vignetteGui = Instance.new("ScreenGui")
@@ -99,16 +101,65 @@ function HudController.init()
 	local hudGui = Instance.new("ScreenGui")
 	hudGui.Name = "QS_Win95Hud"
 	hudGui.ResetOnSpawn = false
+	hudGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	hudGui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 	hudGui.DisplayOrder = 5
 	hudGui.Parent = playerGui
 
-	-- Top-Center Mechanical Flip Clock + Phase / Cutoff Ticker
+	-- Solo Shift Quick Bar (Top-Left above MidLeftStack, visible whenever 1 human player is in SoloTrial or solo-vs-bots Racing!)
+	local soloBar = Instance.new("Frame")
+	soloBar.Name = "SoloControlBar"
+	soloBar.Position = UDim2.fromOffset(10, 8)
+	soloBar.Size = UDim2.fromOffset(228, 30)
+	soloBar.BackgroundTransparency = 1
+	soloBar.Visible = false
+	soloBar.Parent = hudGui
+
+	local returnLobbyBtn = Instance.new("TextButton")
+	returnLobbyBtn.Name = "ReturnLobbyBtn"
+	returnLobbyBtn.Size = UDim2.fromOffset(112, 28)
+	returnLobbyBtn.BackgroundColor3 = WIN_NOTE
+	returnLobbyBtn.BorderSizePixel = 2
+	returnLobbyBtn.BorderColor3 = WIN_DARK
+	returnLobbyBtn.Font = Enum.Font.GothamBlack
+	returnLobbyBtn.TextSize = 10
+	returnLobbyBtn.TextColor3 = WIN_DARK
+	returnLobbyBtn.Text = "↩ LOBBY / SHOP"
+	returnLobbyBtn.Parent = soloBar
+
+	returnLobbyBtn.Activated:Connect(function()
+		AudioLightingController.playUiSfx("uiClick")
+		Remotes.Reliable("MatchControlReq"):FireServer("ReturnToLobby")
+	end)
+
+	local quickBotsBtn = Instance.new("TextButton")
+	quickBotsBtn.Name = "QuickBotsBtn"
+	quickBotsBtn.Position = UDim2.fromOffset(118, 0)
+	quickBotsBtn.Size = UDim2.fromOffset(110, 28)
+	quickBotsBtn.BackgroundColor3 = WIN_READY
+	quickBotsBtn.BorderSizePixel = 2
+	quickBotsBtn.BorderColor3 = WIN_DARK
+	quickBotsBtn.Font = Enum.Font.GothamBlack
+	quickBotsBtn.TextSize = 10
+	quickBotsBtn.TextColor3 = WIN_DARK
+	quickBotsBtn.Text = "▶ 8-BOT RACE"
+	quickBotsBtn.Parent = soloBar
+
+	quickBotsBtn.Activated:Connect(function()
+		AudioLightingController.playUiSfx("start")
+		if ClientState.phase == "Racing" then
+			Remotes.Reliable("MatchControlReq"):FireServer("StartSolo")
+		else
+			Remotes.Reliable("MatchControlReq"):FireServer("StartWithBots")
+		end
+	end)
+
+	-- Top-Center Mechanical Flip Clock + Live Escaped Counter (`OUT: X/Y`) + Phase / Cutoff Ticker
 	local topCenter = Instance.new("Frame")
 	topCenter.Name = "TopCenterClock"
 	topCenter.AnchorPoint = Vector2.new(0.5, 0)
 	topCenter.Position = UDim2.new(0.5, 0, 0, 4)
-	topCenter.Size = UDim2.fromOffset(230, 68)
+	topCenter.Size = UDim2.fromOffset(280, 70)
 	topCenter.BackgroundTransparency = 1
 	topCenter.Parent = hudGui
 
@@ -154,6 +205,25 @@ function HudController.init()
 	lampCorner.CornerRadius = UDim.new(1, 0)
 	lampCorner.Parent = urgencyLamp
 
+	-- Live Escaped Racer Counter Pill (`OUT: 2/6`) next to Flip Clock
+	local escapedBadge = Instance.new("TextLabel")
+	escapedBadge.Name = "EscapedCounterBadge"
+	escapedBadge.AnchorPoint = Vector2.new(0, 0.5)
+	escapedBadge.Position = UDim2.new(0.5, 99, 0, 22)
+	escapedBadge.Size = UDim2.fromOffset(72, 24)
+	escapedBadge.BackgroundColor3 = WIN_GREEN
+	escapedBadge.BorderSizePixel = 0
+	escapedBadge.Font = Enum.Font.GothamBlack
+	escapedBadge.TextSize = 11
+	escapedBadge.TextColor3 = Color3.new(1, 1, 1)
+	escapedBadge.Text = "OUT: 0/6"
+	escapedBadge.Visible = false
+	escapedBadge.Parent = topCenter
+	Instance.new("UICorner", escapedBadge).CornerRadius = UDim.new(0, 6)
+	local ebStroke = Instance.new("UIStroke", escapedBadge)
+	ebStroke.Color = WIN_DARK
+	ebStroke.Thickness = 1.8
+
 	local phaseTicker = Instance.new("TextLabel")
 	phaseTicker.AnchorPoint = Vector2.new(0.5, 0)
 	phaseTicker.Position = UDim2.new(0.5, 0, 0, 48)
@@ -161,9 +231,19 @@ function HudController.init()
 	phaseTicker.BackgroundColor3 = WIN_NAVY
 	phaseTicker.TextColor3 = Color3.new(1, 1, 1)
 	phaseTicker.Font = Enum.Font.GothamBold
-	phaseTicker.TextSize = 12
-	phaseTicker.Text = loc.phase.Intermission
+	phaseTicker.TextScaled = true
+	phaseTicker.Text = initLoc.phase.Intermission
 	phaseTicker.Parent = topCenter
+
+	local ptConstraint = Instance.new("UITextSizeConstraint")
+	ptConstraint.MinTextSize = 9
+	ptConstraint.MaxTextSize = 12
+	ptConstraint.Parent = phaseTicker
+
+	local ptPad = Instance.new("UIPadding")
+	ptPad.PaddingLeft = UDim.new(0, 6)
+	ptPad.PaddingRight = UDim.new(0, 6)
+	ptPad.Parent = phaseTicker
 
 	local ptStroke = Instance.new("UIStroke")
 	ptStroke.Color = WIN_DARK
@@ -200,7 +280,7 @@ function HudController.init()
 	stealthLabel.TextSize = 13
 	stealthLabel.TextXAlignment = Enum.TextXAlignment.Left
 	stealthLabel.TextColor3 = Color3.fromHex("#06401B")
-	stealthLabel.Text = loc.stealth.normal
+	stealthLabel.Text = initLoc.stealth.normal
 	stealthLabel.Parent = stealthPill
 
 	local checklistWin = Instance.new("Frame")
@@ -238,21 +318,22 @@ function HudController.init()
 	task2Label.TextSize = 11
 	task2Label.TextXAlignment = Enum.TextXAlignment.Left
 	task2Label.TextColor3 = WIN_DARK
-	task2Label.Text = `[ ] {loc.reachExit}`
+	task2Label.Text = `[ ] {initLoc.reachExit}`
 	task2Label.Parent = checkField
 
-	local heldBadge = Instance.new("TextLabel")
+	local heldBadge = Instance.new("TextButton")
 	heldBadge.Position = UDim2.fromOffset(0, 126)
 	heldBadge.Size = UDim2.new(1, 0, 0, 28)
-	heldBadge.BackgroundColor3 = WIN_NOTE
-	heldBadge.BorderSizePixel = 1
+	heldBadge.BackgroundColor3 = Color3.fromHex("#FFE14A")
+	heldBadge.BorderSizePixel = 2
 	heldBadge.BorderColor3 = WIN_DARK
 	heldBadge.Font = Enum.Font.GothamBlack
-	heldBadge.TextSize = 12
+	heldBadge.TextSize = 11
 	heldBadge.TextColor3 = WIN_DARK
 	heldBadge.Text = ""
 	heldBadge.Visible = false
 	heldBadge.Parent = leftStack
+	heldBadge.Activated:Connect(InputController.triggerThrow)
 
 	-- Center Toast, Context Prompt & FTUE Hint Banner
 	local centerNotes = Instance.new("Frame")
@@ -298,23 +379,117 @@ function HudController.init()
 	ftueStrip.Visible = false
 	ftueStrip.Parent = centerNotes
 
-	-- Top-Right Sabotage Killfeed + Lobby Friend Invite Button (Audit Fix C5)
+	-- Center Status Lockout / Grace Shield Countdown Progress Bar (P0 #2)
+	local statusBarWin = Instance.new("Frame")
+	statusBarWin.Name = "StatusCountdownBar"
+	statusBarWin.AnchorPoint = Vector2.new(0.5, 1)
+	statusBarWin.Position = UDim2.new(0.5, 0, 1, -148)
+	statusBarWin.Size = UDim2.fromOffset(296, 40)
+	styleWin95Window(statusBarWin)
+	statusBarWin.Visible = false
+	statusBarWin.ZIndex = 7
+	statusBarWin.Parent = hudGui
+
+	local statusBarLabel = Instance.new("TextLabel")
+	statusBarLabel.Position = UDim2.fromOffset(6, 3)
+	statusBarLabel.Size = UDim2.new(1, -12, 0, 20)
+	statusBarLabel.BackgroundTransparency = 1
+	statusBarLabel.Font = Enum.Font.GothamBlack
+	statusBarLabel.TextScaled = true
+	statusBarLabel.TextColor3 = WIN_DARK
+	statusBarLabel.Text = ""
+	statusBarLabel.Parent = statusBarWin
+	local sblConstraint = Instance.new("UITextSizeConstraint", statusBarLabel)
+	sblConstraint.MinTextSize = 9
+	sblConstraint.MaxTextSize = 12
+
+	local statusTrack = Instance.new("Frame")
+	statusTrack.Position = UDim2.fromOffset(6, 25)
+	statusTrack.Size = UDim2.new(1, -12, 0, 10)
+	statusTrack.BackgroundColor3 = Color3.fromHex("#22252A")
+	statusTrack.BorderSizePixel = 1
+	statusTrack.BorderColor3 = WIN_DARK
+	statusTrack.Parent = statusBarWin
+
+	local statusFill = Instance.new("Frame")
+	statusFill.Size = UDim2.fromScale(1, 1)
+	statusFill.BackgroundColor3 = WIN_ALERT
+	statusFill.BorderSizePixel = 0
+	statusFill.Parent = statusTrack
+
+	-- Top-Right Utility Pill ([?], [Mute], [EN/粵], [AFK]) + Invite Button + Sabotage Killfeed
 	local rightFeed = Instance.new("Frame")
+	rightFeed.Name = "TopRightCluster"
 	rightFeed.AnchorPoint = Vector2.new(1, 0)
-	rightFeed.Position = UDim2.new(1, -10, 0, 10)
-	rightFeed.Size = UDim2.fromOffset(250, 120)
+	rightFeed.Position = UDim2.new(1, -10, 0, 8)
+	rightFeed.Size = UDim2.fromOffset(250, 152)
 	rightFeed.BackgroundTransparency = 1
 	rightFeed.Parent = hudGui
 
+	local utilRow = Instance.new("Frame")
+	utilRow.Name = "UtilityToolbar"
+	utilRow.Size = UDim2.new(1, 0, 0, 26)
+	utilRow.BackgroundTransparency = 1
+	utilRow.Parent = rightFeed
+
+	local function makeUtilBtn(name: string, posX: number, width: number, bg: Color3, txt: string): TextButton
+		local b = Instance.new("TextButton")
+		b.Name = name
+		b.AnchorPoint = Vector2.new(1, 0)
+		b.Position = UDim2.new(1, -posX, 0, 0)
+		b.Size = UDim2.fromOffset(width, 25)
+		b.BackgroundColor3 = bg
+		b.BorderSizePixel = 2
+		b.BorderColor3 = WIN_DARK
+		b.Font = Enum.Font.GothamBlack
+		b.TextSize = 11
+		b.TextColor3 = WIN_DARK
+		b.Text = txt
+		b.Parent = utilRow
+		return b
+	end
+
+	local helpBtn = makeUtilBtn("HowToBtn", 0, 32, Color3.fromHex("#FFE14A"), "?")
+	local muteBtn = makeUtilBtn("MuteBtn", 36, 36, WIN_FACE, "🔊")
+	local langBtn = makeUtilBtn("LangBtn", 76, 46, WIN_NOTE, "粵/EN")
+	local afkBtn = makeUtilBtn("AfkBtn", 126, 78, WIN_FACE, "AFK: OFF")
+
+	helpBtn.Activated:Connect(function()
+		ClientState.howToOpen = not ClientState.howToOpen
+		AudioLightingController.playUiSfx("uiClick")
+	end)
+
+	muteBtn.Activated:Connect(function()
+		AudioLightingController.toggleMute()
+	end)
+
+	local lastPodiumPayload: any = nil
+	local renderPodiumPayload: ((data: any) -> ())? = nil
+
+	langBtn.Activated:Connect(function()
+		ClientState.locale = if ClientState.locale == "zh-HK" then "en" else "zh-HK"
+		AudioLightingController.playUiSfx("uiClick")
+		ShopHudController.refresh()
+		if lastPodiumPayload and renderPodiumPayload then
+			renderPodiumPayload(lastPodiumPayload)
+		end
+	end)
+
+	afkBtn.Activated:Connect(function()
+		AudioLightingController.playUiSfx("uiClick")
+		Remotes.Reliable("MatchControlReq"):FireServer("ToggleAFK")
+	end)
+
 	local inviteBtn = Instance.new("TextButton")
-	inviteBtn.Size = UDim2.new(1, 0, 0, 30)
+	inviteBtn.Position = UDim2.fromOffset(0, 30)
+	inviteBtn.Size = UDim2.new(1, 0, 0, 28)
 	inviteBtn.BackgroundColor3 = Color3.fromHex("#FFE14A")
 	inviteBtn.BorderSizePixel = 2
 	inviteBtn.BorderColor3 = WIN_DARK
 	inviteBtn.Font = Enum.Font.GothamBlack
-	inviteBtn.TextSize = 12
+	inviteBtn.TextSize = 11
 	inviteBtn.TextColor3 = WIN_DARK
-	inviteBtn.Text = if isZh then "+ 邀請同事一齊閃 (+15% 人工!)" else "+ INVITE COWORKERS (+15% PAY!)"
+	inviteBtn.Text = "+ INVITE COWORKERS (+15% PAY!)"
 	inviteBtn.Parent = rightFeed
 
 	inviteBtn.Activated:Connect(function()
@@ -326,8 +501,8 @@ function HudController.init()
 	local feedLabels: { TextLabel } = {}
 	for i = 1, 3 do
 		local fl = Instance.new("TextLabel")
-		fl.Position = UDim2.fromOffset(0, 34 + (i - 1) * 26)
-		fl.Size = UDim2.new(1, 0, 0, 23)
+		fl.Position = UDim2.fromOffset(0, 32 + (i - 1) * 25)
+		fl.Size = UDim2.new(1, 0, 0, 22)
 		fl.BackgroundColor3 = WIN_NOTE
 		fl.BackgroundTransparency = 0.1
 		fl.BorderSizePixel = 1
@@ -341,26 +516,43 @@ function HudController.init()
 		table.insert(feedLabels, fl)
 	end
 
-	local feedEntries: { { text: string, expiresAt: number } } = {}
-	local function pushKillfeed(text: string)
-		table.insert(feedEntries, 1, { text = text, expiresAt = os.clock() + 5.5 })
+	local feedEntries: { { textEn: string, textZh: string, expiresAt: number } } = {}
+	local function pushKillfeed(textEn: string, textZh: string)
+		table.insert(feedEntries, 1, { textEn = textEn, textZh = textZh, expiresAt = os.clock() + 5.5 })
 		while #feedEntries > 3 do
 			table.remove(feedEntries)
 		end
 	end
 
-	-- Static Blueprint Win95 Floorplan Minimap (Bottom-Center, <0.05ms/frame! Audit Fix B4)
+	-- Static Blueprint Win95 Floorplan Minimap (Responsive Docking + Collapse Toggle + 8 Rival Dots!)
 	local minimapWin = Instance.new("Frame")
 	minimapWin.Name = "Win95Minimap"
 	minimapWin.AnchorPoint = Vector2.new(0.5, 1)
 	minimapWin.Position = UDim2.new(0.5, 0, 1, -8)
-	minimapWin.Size = UDim2.fromOffset(172, 118)
+	minimapWin.Size = UDim2.fromOffset(172, 134)
 	styleWin95Window(minimapWin)
 	minimapWin.Parent = hudGui
 
+	local mapToggleBtn = Instance.new("TextButton")
+	mapToggleBtn.Name = "MinimapHeaderBtn"
+	mapToggleBtn.Position = UDim2.fromOffset(3, 3)
+	mapToggleBtn.Size = UDim2.new(1, -6, 0, 16)
+	mapToggleBtn.BackgroundColor3 = WIN_NAVY
+	mapToggleBtn.BorderSizePixel = 0
+	mapToggleBtn.Font = Enum.Font.GothamBlack
+	mapToggleBtn.TextSize = 10
+	mapToggleBtn.TextColor3 = Color3.new(1, 1, 1)
+	mapToggleBtn.Text = "MAP ▾"
+	mapToggleBtn.Parent = minimapWin
+
+	mapToggleBtn.Activated:Connect(function()
+		ClientState.minimapCollapsed = not ClientState.minimapCollapsed
+		AudioLightingController.playUiSfx("uiClick")
+	end)
+
 	local mapCanvas = Instance.new("Frame")
-	mapCanvas.Position = UDim2.fromOffset(4, 4)
-	mapCanvas.Size = UDim2.new(1, -8, 1, -8)
+	mapCanvas.Position = UDim2.fromOffset(4, 21)
+	mapCanvas.Size = UDim2.new(1, -8, 1, -25)
 	mapCanvas.BackgroundColor3 = Color3.fromHex("#F2F1EC")
 	mapCanvas.BorderSizePixel = 1
 	mapCanvas.BorderColor3 = Color3.fromHex("#808080")
@@ -400,11 +592,29 @@ function HudController.init()
 	objMiniDot.Parent = mapCanvas
 	Instance.new("UICorner", objMiniDot).CornerRadius = UDim.new(1, 0)
 
+	-- 8 Pooled Color-Coded Rival Racer Dots (Humans + AI Coworker Bots!)
+	local rivalMiniDots: { Frame } = {}
+	for i = 1, 8 do
+		local rDot = Instance.new("Frame")
+		rDot.Name = `RivalDot_{i}`
+		rDot.AnchorPoint = Vector2.new(0.5, 0.5)
+		rDot.Size = UDim2.fromOffset(6, 6)
+		rDot.BackgroundColor3 = GameConfig.RacerColors[((i - 1) % #GameConfig.RacerColors) + 1]
+		rDot.ZIndex = 5
+		rDot.Visible = false
+		rDot.Parent = mapCanvas
+		Instance.new("UICorner", rDot).CornerRadius = UDim.new(1, 0)
+		local rs = Instance.new("UIStroke", rDot)
+		rs.Color = WIN_DARK
+		rs.Thickness = 1
+		table.insert(rivalMiniDots, rDot)
+	end
+
 	local myMiniDot = Instance.new("Frame")
 	myMiniDot.AnchorPoint = Vector2.new(0.5, 0.5)
 	myMiniDot.Size = UDim2.fromOffset(8, 8)
 	myMiniDot.BackgroundColor3 = WIN_DARK
-	myMiniDot.ZIndex = 6
+	myMiniDot.ZIndex = 7
 	myMiniDot.Parent = mapCanvas
 	Instance.new("UICorner", myMiniDot).CornerRadius = UDim.new(1, 0)
 	local myDotStroke = Instance.new("UIStroke")
@@ -423,7 +633,7 @@ function HudController.init()
 				then Color3.fromHex("#E53935")
 				elseif spec.role == "hr" then Color3.fromHex("#9B5DE5")
 				else Color3.fromHex("#E07A3D")
-			dot.ZIndex = 5
+			dot.ZIndex = 6
 			dot.Visible = false
 			dot.Parent = mapCanvas
 			Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
@@ -431,13 +641,14 @@ function HudController.init()
 		end
 	end
 
-	-- Right-Thumb Action Buttons (Decoupled Use, Throw & Crouch + Social Hold Mash! Audit Fix A2)
+	-- Mobile/Touch Right-Thumb Action Buttons (Hidden on Desktop Keyboard/Mouse in favor of sleek PC Keybind Strip!)
 	local actionCluster = Instance.new("Frame")
 	actionCluster.Name = "RightActionCluster"
 	actionCluster.AnchorPoint = Vector2.new(1, 1)
 	actionCluster.Position = UDim2.new(1, -14, 1, -18)
-	actionCluster.Size = UDim2.fromOffset(170, 178)
+	actionCluster.Size = UDim2.fromOffset(172, 182)
 	actionCluster.BackgroundTransparency = 1
+	actionCluster.Visible = false
 	actionCluster.Parent = hudGui
 
 	local function makeActionBtn(name: string, label: string, pos: UDim2, size: UDim2, bg: Color3): TextButton
@@ -448,7 +659,7 @@ function HudController.init()
 		btn.BackgroundColor3 = bg
 		btn.BorderSizePixel = 0
 		btn.Font = Enum.Font.GothamBlack
-		btn.TextSize = 13
+		btn.TextSize = 12
 		btn.TextColor3 = WIN_DARK
 		btn.Text = label
 		btn.Parent = actionCluster
@@ -464,14 +675,34 @@ function HudController.init()
 		return btn
 	end
 
-	local crouchBtn = makeActionBtn("CrouchBtn", "CROUCH", UDim2.new(1, -78, 1, -74), UDim2.fromOffset(78, 70), WIN_FACE)
-	local useBtn = makeActionBtn("UseBtn", loc.actUse, UDim2.new(0, 0, 1, -74), UDim2.fromOffset(84, 70), Color3.fromHex("#D5DCE2"))
-	local throwBtn = makeActionBtn("ThrowBtn", loc.actThrow, UDim2.new(1, -124, 0, 14), UDim2.fromOffset(124, 58), Color3.fromHex("#FFE14A"))
+	local crouchBtn = makeActionBtn("CrouchBtn", initLoc.ui.crouch, UDim2.new(1, -78, 1, -72), UDim2.fromOffset(78, 68), WIN_FACE)
+	local useBtn = makeActionBtn("UseBtn", initLoc.actUse, UDim2.new(0, 0, 1, -72), UDim2.fromOffset(84, 68), Color3.fromHex("#D5DCE2"))
+	local throwBtn = makeActionBtn("ThrowBtn", initLoc.actThrow, UDim2.new(1, -108, 0, 16), UDim2.fromOffset(108, 56), Color3.fromHex("#FFE14A"))
+	local dropBtn = makeActionBtn("DropBtn", "DROP", UDim2.new(0, 0, 0, 24), UDim2.fromOffset(56, 44), WIN_NOTE)
 	throwBtn.Visible = false
+	dropBtn.Visible = false
 
 	crouchBtn.Activated:Connect(InputController.triggerCrouchToggle)
 	useBtn.Activated:Connect(InputController.triggerInteract)
 	throwBtn.Activated:Connect(InputController.triggerThrow)
+	dropBtn.Activated:Connect(InputController.triggerDropItem)
+
+	-- Sleek Desktop PC Keybind Strip (Bottom-Right, shown only on Keyboard/Mouse during active shifts!)
+	local pcKeybindStrip = Instance.new("TextLabel")
+	pcKeybindStrip.Name = "PcKeybindStrip"
+	pcKeybindStrip.AnchorPoint = Vector2.new(1, 1)
+	pcKeybindStrip.Position = UDim2.new(1, -10, 1, -8)
+	pcKeybindStrip.Size = UDim2.fromOffset(346, 22)
+	pcKeybindStrip.BackgroundColor3 = Color3.fromHex("#12161C")
+	pcKeybindStrip.BackgroundTransparency = 0.18
+	pcKeybindStrip.BorderSizePixel = 0
+	pcKeybindStrip.Font = Enum.Font.GothamBold
+	pcKeybindStrip.TextSize = 10
+	pcKeybindStrip.TextColor3 = Color3.fromHex("#EAE6DC")
+	pcKeybindStrip.Text = initLoc.ui.pcKeybinds
+	pcKeybindStrip.Visible = false
+	pcKeybindStrip.Parent = hudGui
+	Instance.new("UICorner", pcKeybindStrip).CornerRadius = UDim.new(0, 6)
 
 	-- Center Social Hold Mash Button ("NOD POLITELY!")
 	local mashBtn = Instance.new("TextButton")
@@ -483,7 +714,7 @@ function HudController.init()
 	mashBtn.Font = Enum.Font.GothamBlack
 	mashBtn.TextSize = 16
 	mashBtn.TextColor3 = WIN_DARK
-	mashBtn.Text = `[SPACE / TAP] {loc.actMash}`
+	mashBtn.Text = `[SPACE / TAP] {initLoc.actMash}`
 	mashBtn.Visible = false
 	mashBtn.Parent = hudGui
 	Instance.new("UICorner", mashBtn).CornerRadius = UDim.new(0, 8)
@@ -495,13 +726,13 @@ function HudController.init()
 	-- Spectator Bar (Audit Fix C1: Top-Down Overview / Follow Racer / Practice Stealth)
 	local specBar = Instance.new("Frame")
 	specBar.AnchorPoint = Vector2.new(0.5, 1)
-	specBar.Position = UDim2.new(0.5, 0, 1, -134)
-	specBar.Size = UDim2.fromOffset(356, 36)
+	specBar.Position = UDim2.new(0.5, 0, 1, -148)
+	specBar.Size = UDim2.fromOffset(330, 34)
 	styleWin95Window(specBar)
 	specBar.Visible = false
 	specBar.Parent = hudGui
 
-	local function makeSpecTab(txt: string, xScale: number, onClick: () -> ())
+	local function makeSpecTab(txt: string, xScale: number, onClick: () -> ()): TextButton
 		local b = Instance.new("TextButton")
 		b.Position = UDim2.new(xScale, 3, 0, 3)
 		b.Size = UDim2.new(0.333, -6, 1, -6)
@@ -514,44 +745,168 @@ function HudController.init()
 		b.Text = txt
 		b.Parent = specBar
 		b.Activated:Connect(onClick)
+		return b
 	end
 
-	makeSpecTab("TOP VIEW", 0.0, function()
+	local specTopTab = makeSpecTab(initLoc.ui.topView, 0.0, function()
 		ClientState.spectateMode = "overview"
 	end)
-	makeSpecTab("NEXT RACER", 0.333, function()
+	local specNextTab = makeSpecTab(initLoc.ui.nextRacer, 0.333, function()
 		ClientState.spectateMode = "follow"
 		ClientState.spectateTargetIndex += 1
 	end)
-	makeSpecTab("PRACTICE BEAR", 0.666, function()
+	local specPracticeTab = makeSpecTab(initLoc.ui.practiceBear, 0.666, function()
 		ClientState.spectateMode = "practice"
 		Remotes.Reliable("SpectateReq"):FireServer(true)
 	end)
 
-	-- Win95 Podium Results & Comedic Superlatives Modal
+	-- Win95 Podium Results & Comedic Superlatives Modal (+ UIScale & [▶ NEXT SHIFT] Ready Button!)
 	local podiumModal = Instance.new("Frame")
+	podiumModal.Name = "PodiumModal"
 	podiumModal.AnchorPoint = Vector2.new(0.5, 0.5)
-	podiumModal.Position = UDim2.fromScale(0.5, 0.48)
-	podiumModal.Size = UDim2.fromOffset(420, 290)
+	podiumModal.Position = UDim2.fromScale(0.5, 0.49)
+	podiumModal.Size = UDim2.fromOffset(424, 318)
+	podiumModal.ZIndex = 12
 	styleWin95Window(podiumModal)
 	podiumModal.Visible = false
 	podiumModal.Parent = hudGui
 
+	local podiumScale = Instance.new("UIScale")
+	podiumScale.Scale = 1.0
+	podiumScale.Parent = podiumModal
+
 	local podiumTitle = makeTitleBar(podiumModal, "18:00 SHIFT RESULTS — ELEVATOR PODIUM", WIN_NAVY)
+
+	local podiumCloseBtn = Instance.new("TextButton")
+	podiumCloseBtn.Name = "ClosePodiumBtn"
+	podiumCloseBtn.AnchorPoint = Vector2.new(1, 0)
+	podiumCloseBtn.Position = UDim2.new(1, -5, 0, 4)
+	podiumCloseBtn.Size = UDim2.fromOffset(28, 20)
+	podiumCloseBtn.BackgroundColor3 = Color3.fromHex("#D93829")
+	podiumCloseBtn.BorderSizePixel = 1
+	podiumCloseBtn.BorderColor3 = WIN_DARK
+	podiumCloseBtn.Font = Enum.Font.GothamBlack
+	podiumCloseBtn.TextSize = 12
+	podiumCloseBtn.TextColor3 = Color3.new(1, 1, 1)
+	podiumCloseBtn.Text = "✕"
+	podiumCloseBtn.ZIndex = 14
+	podiumCloseBtn.Parent = podiumModal
+
+	podiumCloseBtn.Activated:Connect(function()
+		ClientState.podiumDismissed = true
+		podiumModal.Visible = false
+		AudioLightingController.playUiSfx("uiClick")
+	end)
+
 	local podiumBody = Instance.new("TextLabel")
-	podiumBody.Position = UDim2.fromOffset(10, 32)
-	podiumBody.Size = UDim2.new(1, -20, 1, -42)
+	podiumBody.Position = UDim2.fromOffset(10, 30)
+	podiumBody.Size = UDim2.new(1, -20, 1, -74)
 	podiumBody.BackgroundColor3 = WIN_FIELD
 	podiumBody.BorderSizePixel = 1
 	podiumBody.BorderColor3 = Color3.fromHex("#808080")
 	podiumBody.Font = Enum.Font.Code
-	podiumBody.TextSize = 13
+	podiumBody.TextSize = 12
 	podiumBody.TextXAlignment = Enum.TextXAlignment.Left
 	podiumBody.TextYAlignment = Enum.TextYAlignment.Top
 	podiumBody.TextWrapped = true
 	podiumBody.TextColor3 = WIN_DARK
 	podiumBody.Text = ""
+	podiumBody.ZIndex = 13
 	podiumBody.Parent = podiumModal
+
+	local nextShiftBtn = Instance.new("TextButton")
+	nextShiftBtn.Name = "ReadyNextShiftBtn"
+	nextShiftBtn.AnchorPoint = Vector2.new(1, 1)
+	nextShiftBtn.Position = UDim2.new(1, -10, 1, -8)
+	nextShiftBtn.Size = UDim2.fromOffset(186, 30)
+	nextShiftBtn.BackgroundColor3 = WIN_READY
+	nextShiftBtn.BorderSizePixel = 2
+	nextShiftBtn.BorderColor3 = WIN_DARK
+	nextShiftBtn.Font = Enum.Font.GothamBlack
+	nextShiftBtn.TextSize = 12
+	nextShiftBtn.TextColor3 = WIN_DARK
+	nextShiftBtn.Text = initLoc.ui.nextShiftSolo
+	nextShiftBtn.ZIndex = 14
+	nextShiftBtn.Parent = podiumModal
+
+	nextShiftBtn.Activated:Connect(function()
+		AudioLightingController.playUiSfx("start")
+		Remotes.Reliable("MatchControlReq"):FireServer("ReadyNextShift")
+	end)
+
+	-- Win95 `[?]` How-To-Play Quick Guide Modal (+ UIScale + Click-Outside Backdrop!)
+	local howToBackdrop = Instance.new("TextButton")
+	howToBackdrop.Name = "HowToBackdrop"
+	howToBackdrop.Position = UDim2.fromOffset(-60, -60)
+	howToBackdrop.Size = UDim2.new(1, 120, 1, 120)
+	howToBackdrop.BackgroundColor3 = Color3.new(0, 0, 0)
+	howToBackdrop.BackgroundTransparency = 0.55
+	howToBackdrop.BorderSizePixel = 0
+	howToBackdrop.AutoButtonColor = false
+	howToBackdrop.Text = ""
+	howToBackdrop.ZIndex = 15
+	howToBackdrop.Visible = false
+	howToBackdrop.Parent = hudGui
+	howToBackdrop.Activated:Connect(function()
+		ClientState.howToOpen = false
+		AudioLightingController.playUiSfx("uiClick")
+	end)
+
+	local howToModal = Instance.new("Frame")
+	howToModal.Name = "HowToPlayModal"
+	howToModal.AnchorPoint = Vector2.new(0.5, 0.5)
+	howToModal.Position = UDim2.fromScale(0.5, 0.50)
+	howToModal.Size = UDim2.fromOffset(432, 316)
+	howToModal.Active = true
+	howToModal.ZIndex = 16
+	styleWin95Window(howToModal)
+	howToModal.Visible = false
+	howToModal.Parent = hudGui
+
+	local howToScale = Instance.new("UIScale")
+	howToScale.Scale = 1.0
+	howToScale.Parent = howToModal
+
+	local howToTitleBar = makeTitleBar(howToModal, initLoc.ui.howToTitle, WIN_NAVY)
+	howToTitleBar.ZIndex = 17
+
+	local howToCloseBtn = Instance.new("TextButton")
+	howToCloseBtn.AnchorPoint = Vector2.new(1, 0)
+	howToCloseBtn.Position = UDim2.new(1, -5, 0, 4)
+	howToCloseBtn.Size = UDim2.fromOffset(28, 20)
+	howToCloseBtn.BackgroundColor3 = Color3.fromHex("#D93829")
+	howToCloseBtn.BorderSizePixel = 1
+	howToCloseBtn.BorderColor3 = WIN_DARK
+	howToCloseBtn.Font = Enum.Font.GothamBlack
+	howToCloseBtn.TextSize = 12
+	howToCloseBtn.TextColor3 = Color3.new(1, 1, 1)
+	howToCloseBtn.Text = "✕"
+	howToCloseBtn.ZIndex = 18
+	howToCloseBtn.Parent = howToModal
+	howToCloseBtn.Activated:Connect(function()
+		ClientState.howToOpen = false
+		AudioLightingController.playUiSfx("uiClick")
+	end)
+
+	local howToBodyLbl = Instance.new("TextLabel")
+	howToBodyLbl.Position = UDim2.fromOffset(10, 30)
+	howToBodyLbl.Size = UDim2.new(1, -20, 1, -40)
+	howToBodyLbl.BackgroundColor3 = WIN_NOTE
+	howToBodyLbl.BorderSizePixel = 1
+	howToBodyLbl.BorderColor3 = WIN_DARK
+	howToBodyLbl.Font = Enum.Font.GothamBold
+	howToBodyLbl.TextSize = 12
+	howToBodyLbl.TextXAlignment = Enum.TextXAlignment.Left
+	howToBodyLbl.TextYAlignment = Enum.TextYAlignment.Top
+	howToBodyLbl.TextWrapped = true
+	howToBodyLbl.TextColor3 = WIN_DARK
+	howToBodyLbl.Text = initLoc.ui.howToBody
+	howToBodyLbl.ZIndex = 17
+	howToBodyLbl.Parent = howToModal
+	local htbPad = Instance.new("UIPadding", howToBodyLbl)
+	htbPad.PaddingTop = UDim.new(0, 8)
+	htbPad.PaddingLeft = UDim.new(0, 10)
+	htbPad.PaddingRight = UDim.new(0, 10)
 
 	-- FTUE Dotted Floor GPS Beam (First 3 Shifts! Audit Fix C2)
 	local gpsAnchorPart = Instance.new("Part")
@@ -579,59 +934,157 @@ function HudController.init()
 	gpsBeam.Enabled = false
 	gpsBeam.Parent = gpsAnchorPart
 
-	-- Listen to SabotageFeed & PodiumResults
+	-- Listen to SabotageFeed & PodiumResults (Bilingual EN + zh-HK!)
 	Remotes.Reliable("SabotageFeed").OnClientEvent:Connect(function(payload: any)
 		if typeof(payload) == "table" and typeof(payload.message) == "string" then
-			local txt = payload.message
+			local txtEn = payload.message
+			local txtZh = if typeof(payload.messageZh) == "string" and payload.messageZh ~= ""
+				then payload.messageZh
+				else txtEn
 			if typeof(payload.bucksAwarded) == "number" and payload.bucksAwarded > 0 and payload.actorUserId == LocalPlayer.UserId then
-				txt = `{txt} (+${payload.bucksAwarded})`
+				txtEn = `{txtEn} (+${payload.bucksAwarded})`
+				txtZh = `{txtZh} (+${payload.bucksAwarded})`
 			end
-			pushKillfeed(txt)
-			ClientState.pushToast(txt, 2.8)
+			pushKillfeed(txtEn, txtZh)
+			ClientState.pushToast(if ClientState.locale == "zh-HK" then txtZh else txtEn, 2.8)
 		end
 	end)
+
+	local function buildPodiumDisplay(data: any)
+		local isZh = (ClientState.locale == "zh-HK")
+		local loc = Localization.getTable(ClientState.locale)
+		local dayStr = if isZh
+			then tostring(data.dayNameZh or data.dayNameEn or "收工")
+			else string.upper(tostring(data.dayNameEn or "SHIFT"))
+		podiumTitle.Text = `  {Localization.format(loc.ui.podiumHeader, dayStr)}`
+
+		local lines: { string } = {}
+		local myDailyBonus = 0
+		if typeof(data.placements) == "table" then
+			for i, pl in ipairs(data.placements) do
+				if pl.userId == LocalPlayer.UserId and typeof(pl.dailyFirstBonus) == "number" then
+					myDailyBonus = pl.dailyFirstBonus
+				end
+				if i <= 8 then
+					local timeStr = if pl.escaped and typeof(pl.timeSec) == "number"
+						then string.format("18:00:%04.1f", pl.timeSec)
+						else (if isZh then "強制OT (未出)" else "OVERTIME (DNF)")
+					table.insert(
+						lines,
+						string.format(" #%d %-14s %s  +$%d", i, tostring(pl.displayName), timeStr, tonumber(pl.bucksEarned) or 0)
+					)
+				end
+			end
+		end
+		if myDailyBonus > 0 then
+			table.insert(lines, ` {Localization.format(loc.ui.dailyFirstBonus, myDailyBonus)}`)
+		end
+		if typeof(data.superlatives) == "table" and #data.superlatives > 0 then
+			table.insert(lines, "")
+			table.insert(lines, if isZh then " --- 今場辦公室之最 ---" else " --- SHIFT SUPERLATIVES ---")
+			for _, sup in ipairs(data.superlatives) do
+				local sTitle = if isZh and typeof(sup.titleZh) == "string" then sup.titleZh else tostring(sup.title)
+				table.insert(lines, ` * {sTitle}: {sup.winner}`)
+			end
+		end
+		podiumBody.Text = "\n" .. table.concat(lines, "\n")
+	end
+	renderPodiumPayload = buildPodiumDisplay
 
 	Remotes.Reliable("PodiumResults").OnClientEvent:Connect(function(data: any)
 		if typeof(data) ~= "table" then
 			return
 		end
-		podiumTitle.Text = `  {string.upper(tostring(data.dayNameEn or "SHIFT"))} — ELEVATOR RESULTS`
-		local lines: { string } = {}
-		if typeof(data.placements) == "table" then
-			for i, pl in ipairs(data.placements) do
-				if i <= 8 then
-					local timeStr = if pl.escaped and typeof(pl.timeSec) == "number"
-						then string.format("18:00:%04.1f", pl.timeSec)
-						else "OVERTIME (DNF)"
-					table.insert(lines, string.format(" #%d %-14s %s  +$%d", i, tostring(pl.displayName), timeStr, tonumber(pl.bucksEarned) or 0))
-				end
-			end
-		end
-		if typeof(data.superlatives) == "table" and #data.superlatives > 0 then
-			table.insert(lines, "")
-			table.insert(lines, " --- SHIFT SUPERLATIVES ---")
-			for _, sup in ipairs(data.superlatives) do
-				table.insert(lines, ` * {sup.title}: {sup.winner}`)
-			end
-		end
-		podiumBody.Text = "\n" .. table.concat(lines, "\n")
+		lastPodiumPayload = data
+		ClientState.podiumDismissed = false
+		buildPodiumDisplay(data)
 		podiumModal.Visible = true
 	end)
 
 	-- Live UI Frame Sync Loop
 	RunService.RenderStepped:Connect(function()
 		local now = os.clock()
+		local isZh = (ClientState.locale == "zh-HK")
+		local loc = Localization.getTable(ClientState.locale)
 		local inRace = (ClientState.phase == "Racing" or ClientState.phase == "SoloTrial" or ClientState.phase == "SeatedIntro")
 
-		if ClientState.phase ~= "Podium" then
-			podiumModal.Visible = false
+		-- Responsive Viewport Scaling & Mobile Portrait Minimap Docking
+		local vw = 1024
+		local cam = workspace.CurrentCamera
+		if cam then
+			vw = cam.ViewportSize.X
 		end
+		local modalScale = if vw < 460 then math.clamp((vw - 16) / 432, 0.66, 1.0) else 1.0
+		podiumScale.Scale = modalScale
+		howToScale.Scale = modalScale
+		phaseTicker.Size = UDim2.fromOffset(math.clamp(vw - 24, 216, 336), 20)
+
+		local compactMobile = (vw < 620)
+		local mmCollapsed = ClientState.minimapCollapsed
+		mapToggleBtn.Text = if mmCollapsed
+			then (if isZh then "地圖 ▴" else "MAP ▴")
+			else (if isZh then "地圖 ▾" else "MAP ▾")
+		mapCanvas.Visible = not mmCollapsed
+		if compactMobile then
+			minimapWin.AnchorPoint = Vector2.new(1, 0)
+			minimapWin.Position = UDim2.new(1, -10, 0, 38)
+			minimapWin.Size = if mmCollapsed then UDim2.fromOffset(92, 22) else UDim2.fromOffset(146, 114)
+		else
+			minimapWin.AnchorPoint = Vector2.new(0.5, 1)
+			minimapWin.Position = UDim2.new(0.5, 0, 1, -8)
+			minimapWin.Size = if mmCollapsed then UDim2.fromOffset(104, 22) else UDim2.fromOffset(172, 134)
+		end
+
+		-- Modals & Utility Buttons
+		if ClientState.phase ~= "Podium" or ClientState.podiumDismissed then
+			podiumModal.Visible = false
+		else
+			if ClientState.podiumTotalHumans <= 1 then
+				nextShiftBtn.Text = loc.ui.nextShiftSolo
+			else
+				nextShiftBtn.Text = Localization.format(loc.ui.nextShiftBtn, ClientState.podiumReadyCount, ClientState.podiumTotalHumans)
+			end
+		end
+
+		howToModal.Visible = ClientState.howToOpen
+		howToBackdrop.Visible = ClientState.howToOpen
+		if ClientState.howToOpen then
+			howToTitleBar.Text = `  {loc.ui.howToTitle}`
+			howToBodyLbl.Text = loc.ui.howToBody
+		end
+
+		muteBtn.Text = if ClientState.audioMuted then "🔇" else "🔊"
+		muteBtn.BackgroundColor3 = if ClientState.audioMuted then Color3.fromHex("#FFD6D6") else WIN_FACE
+		langBtn.Text = if isZh then "EN" else "粵語"
+		afkBtn.Visible = not inRace
+		afkBtn.Text = if ClientState.isAfkBenched then loc.ui.afkOn else loc.ui.afkOff
+		afkBtn.BackgroundColor3 = if ClientState.isAfkBenched then Color3.fromHex("#FFE14A") else WIN_FACE
+
 		inviteBtn.Visible = not inRace
+		inviteBtn.Text = if isZh then "+ 邀請同事一齊閃 (+15% 人工!)" else "+ INVITE COWORKERS (+15% PAY!)"
+		local feedBaseY = if not inRace then 62 elseif compactMobile then 156 else 30
+		for i = 1, 3 do
+			feedLabels[i].Position = UDim2.fromOffset(0, feedBaseY + (i - 1) * 24)
+		end
+
+		-- Solo Shift Quick Bar (1 human player in SoloTrial OR solo-vs-bots Racing!)
+		local isSingleHuman = (#Players:GetPlayers() <= 1)
+		soloBar.Visible = isSingleHuman and inRace and ClientState.isActiveRacer and (not ClientState.isEscaped)
+		if soloBar.Visible then
+			returnLobbyBtn.Text = if isZh then "↩ 茶水間 · 商店" else "↩ LOBBY / SHOP"
+			if ClientState.phase == "Racing" then
+				quickBotsBtn.Text = if isZh then "🏃 純單人計時" else "🏃 SOLO (0 BOT)"
+				quickBotsBtn.BackgroundColor3 = Color3.fromHex("#D0EBFF")
+			else
+				quickBotsBtn.Text = if isZh then "▶ 8人AI競賽" else "▶ 8-BOT RACE"
+				quickBotsBtn.BackgroundColor3 = WIN_READY
+			end
+		end
 
 		-- Vignette
 		vignetteFrame.BackgroundTransparency = 1.0 - math.clamp(ClientState.spotTension * 0.55, 0, 0.55)
 
-		-- Flip Clock & Urgency Lamp
+		-- Flip Clock, Escaped Counter & Urgency Lamp
 		local hh, mm, ss = formatFlipClock(if inRace then ClientState.clockSec else 0)
 		clockDigitsLabel.Text = `{hh}:{mm}:{ss}`
 		local urgent = inRace and (ClientState.lastElevatorLeft ~= nil or ClientState.clockSec > ClientState.goldSec)
@@ -639,9 +1092,17 @@ function HudController.init()
 			then Color3.fromHex("#FF5A4A")
 			else Color3.fromHex("#7A201B")
 
+		escapedBadge.Visible = inRace and (ClientState.totalRacers > 0) and (vw >= 380)
+		if escapedBadge.Visible then
+			escapedBadge.Text = Localization.format(loc.ui.escapedCounter, ClientState.escapedCount, ClientState.totalRacers)
+		end
+
 		if ClientState.lastElevatorLeft ~= nil and inRace then
 			phaseTicker.BackgroundColor3 = WIN_ALERT
-			phaseTicker.Text = string.format("LAST ELEVATOR CLOSING: %.1fs!", math.max(0, ClientState.lastElevatorLeft))
+			phaseTicker.Text = Localization.format(loc.ui.lastElevatorClosing, math.max(0, ClientState.lastElevatorLeft))
+		elseif ClientState.shoppingPaused and ClientState.phase == "Intermission" then
+			phaseTicker.BackgroundColor3 = WIN_GREEN
+			phaseTicker.Text = loc.ui.shoppingPaused
 		else
 			phaseTicker.BackgroundColor3 = WIN_NAVY
 			local pText = (loc.phase :: any)[ClientState.phase] or ClientState.phase
@@ -656,6 +1117,50 @@ function HudController.init()
 		leftStack.Visible = inRace and ClientState.isActiveRacer
 		minimapWin.Visible = inRace
 		specBar.Visible = inRace and (not ClientState.isActiveRacer or ClientState.isEscaped)
+		if specBar.Visible then
+			specTopTab.Text = loc.ui.topView
+			specNextTab.Text = loc.ui.nextRacer
+			specPracticeTab.Text = loc.ui.practiceBear
+			specBar.Position = if compactMobile then UDim2.new(0.5, 0, 1, -14) else UDim2.new(0.5, 0, 1, -148)
+		end
+
+		-- Center Status Lockout / Grace Shield Countdown Bar (P0 #2)
+		statusBarWin.Position = if compactMobile or mmCollapsed
+			then UDim2.new(0.5, 0, 1, -34)
+			else UDim2.new(0.5, 0, 1, -148)
+		if inRace and ClientState.detentionLeft > 0 then
+			statusBarWin.Visible = true
+			statusBarWin.BackgroundColor3 = Color3.fromHex("#FFD6D6")
+			statusBarLabel.Text = Localization.format(loc.statusBars.detention, ClientState.detentionLeft)
+			statusFill.BackgroundColor3 = WIN_ALERT
+			statusFill.Size = UDim2.fromScale(math.clamp(ClientState.detentionLeft / math.max(0.5, ClientState.detentionTotal), 0, 1), 1)
+		elseif inRace and ClientState.socialHoldLeft > 0 then
+			statusBarWin.Visible = true
+			statusBarWin.BackgroundColor3 = Color3.fromHex("#FFF3BF")
+			statusBarLabel.Text = Localization.format(loc.statusBars.socialHold, ClientState.socialHoldLeft)
+			statusFill.BackgroundColor3 = Color3.fromHex("#F08C00")
+			statusFill.Size = UDim2.fromScale(math.clamp(ClientState.socialHoldLeft / math.max(0.5, ClientState.socialHoldTotal), 0, 1), 1)
+		elseif inRace and ClientState.stunLeft > 0 then
+			statusBarWin.Visible = true
+			statusBarWin.BackgroundColor3 = Color3.fromHex("#FFE8CC")
+			statusBarLabel.Text = Localization.format(loc.statusBars.stunned, ClientState.stunLeft)
+			statusFill.BackgroundColor3 = Color3.fromHex("#E8590C")
+			statusFill.Size = UDim2.fromScale(math.clamp(ClientState.stunLeft / math.max(0.4, ClientState.stunTotal), 0, 1), 1)
+		elseif inRace and ClientState.stickySlowLeft > 0 then
+			statusBarWin.Visible = true
+			statusBarWin.BackgroundColor3 = Color3.fromHex("#FFF0F6")
+			statusBarLabel.Text = Localization.format(loc.statusBars.stickySlow, ClientState.stickySlowLeft)
+			statusFill.BackgroundColor3 = Color3.fromHex("#D6336C")
+			statusFill.Size = UDim2.fromScale(math.clamp(ClientState.stickySlowLeft / math.max(0.5, ClientState.stickySlowTotal), 0, 1), 1)
+		elseif inRace and ClientState.shieldLeft > 0 then
+			statusBarWin.Visible = true
+			statusBarWin.BackgroundColor3 = Color3.fromHex("#D7EBFA")
+			statusBarLabel.Text = Localization.format(loc.statusBars.graceShield, ClientState.shieldLeft)
+			statusFill.BackgroundColor3 = Color3.fromHex("#1C7ED6")
+			statusFill.Size = UDim2.fromScale(math.clamp(ClientState.shieldLeft / math.max(0.5, ClientState.shieldTotal), 0, 1), 1)
+		else
+			statusBarWin.Visible = false
+		end
 
 		-- Stealth Status Pill
 		if ClientState.detentionLeft > 0 or ClientState.socialHoldLeft > 0 or ClientState.stunLeft > 0 then
@@ -677,7 +1182,9 @@ function HudController.init()
 			stealthPill.BackgroundColor3 = Color3.fromHex("#D4E8D4")
 			stealthLed.BackgroundColor3 = Color3.fromHex("#16A34A")
 			stealthLabel.TextColor3 = Color3.fromHex("#06401B")
-			stealthLabel.Text = if ClientState.isCrouched then `{loc.stealth.normal} (CROUCH)` else loc.stealth.normal
+			stealthLabel.Text = if ClientState.isCrouched
+				then `{loc.stealth.normal} ({loc.ui.crouched})`
+				else loc.stealth.normal
 		end
 
 		-- Personal Checklist Window
@@ -694,12 +1201,13 @@ function HudController.init()
 		end
 		task2Label.Text = `{if ClientState.isEscaped then "[✓]" else "[ ]"} {loc.reachExit}`
 
-		-- Held Item Badge
+		-- Held Item Badge (clickable to throw!)
 		if ClientState.heldItemId then
 			local pSpec = PropsConfig.PickupById[ClientState.heldItemId]
 			if pSpec then
 				local itemName = if isZh then pSpec.nameZh else pSpec.nameEn
-				heldBadge.Text = `{loc.holdingPrefix}{itemName}`
+				local throwHint = if isZh then "[左鍵/F 掟 · Q 放]" else "[CLICK/F · Q DROP]"
+				heldBadge.Text = `{loc.holdingPrefix}{itemName} {throwHint}`
 				heldBadge.Visible = true
 			end
 		else
@@ -732,25 +1240,41 @@ function HudController.init()
 		for i = 1, 3 do
 			local entry = feedEntries[i]
 			if entry then
-				feedLabels[i].Text = ` {entry.text}`
+				local fTxt = if isZh then entry.textZh else entry.textEn
+				feedLabels[i].Text = ` {fTxt}`
 				feedLabels[i].Visible = true
 			else
 				feedLabels[i].Visible = false
 			end
 		end
 
-		-- Right Action Cluster & Social Mash Button
-		local showTouchCluster = UserInputService.TouchEnabled or inRace
-		actionCluster.Visible = showTouchCluster and (not ClientState.isEscaped)
-		crouchBtn.BackgroundColor3 = if ClientState.isCrouched then Color3.fromHex("#7ED321") else WIN_FACE
-		crouchBtn.Text = if ClientState.isCrouched then "CROUCHED" else "CROUCH"
+		-- Touch Right-Thumb Cluster vs. Sleek Desktop PC Keybind Strip
+		local isTouchDevice = UserInputService.TouchEnabled
+		actionCluster.Visible = isTouchDevice and (not ClientState.isEscaped) and (not ClientState.shopWindowOpen) and (not ClientState.howToOpen)
+		if actionCluster.Visible then
+			crouchBtn.BackgroundColor3 = if ClientState.isCrouched then Color3.fromHex("#7ED321") else WIN_FACE
+			crouchBtn.Text = if ClientState.isCrouched then loc.ui.crouched else loc.ui.crouch
+			useBtn.Visible = inRace
+			useBtn.BackgroundColor3 = if pr ~= nil then Color3.fromHex("#5EC8FF") else Color3.fromHex("#9AA2AA")
+			useBtn.Text = if pr and pr.kind == "pickup" then loc.actPickUp else loc.actUse
+			local hasHeld = (ClientState.heldItemId ~= nil) and inRace and ClientState.isActiveRacer
+			throwBtn.Visible = hasHeld
+			throwBtn.Text = loc.actThrow
+			dropBtn.Visible = hasHeld
+			dropBtn.Text = if isZh then "放低" else "DROP"
+		end
 
-		useBtn.BackgroundColor3 = if pr ~= nil then Color3.fromHex("#5EC8FF") else Color3.fromHex("#9AA2AA")
-		useBtn.Text = if pr and pr.kind == "pickup" then loc.actPickUp else loc.actUse
-		throwBtn.Visible = (ClientState.heldItemId ~= nil) and ClientState.isActiveRacer and not ClientState.isEscaped
+		pcKeybindStrip.Visible = (not isTouchDevice) and inRace and ClientState.isActiveRacer and (not ClientState.isEscaped)
+		if pcKeybindStrip.Visible then
+			pcKeybindStrip.Text = loc.ui.pcKeybinds
+		end
+
 		mashBtn.Visible = ClientState.socialHoldLeft > 0
+		if mashBtn.Visible then
+			mashBtn.Text = `[SPACE / TAP] {loc.actMash}`
+		end
 
-		-- Minimap Live Dots + FTUE Floor GPS Beam
+		-- Minimap Live Dots (Player + Objective + 8 Rivals + Cast Bears) + FTUE Floor GPS Beam
 		local char = LocalPlayer.Character
 		local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
 		if hrp and hrp:IsA("BasePart") then
@@ -798,9 +1322,49 @@ function HudController.init()
 			objMiniDot.Visible = false
 		end
 
+		-- Update 8 Pooled Rival Minimap Dots (human coworkers + AI Coworker Bots on the office floor)
+		local rivalIdx = 0
+		if inRace and not mmCollapsed then
+			for _, other in ipairs(Players:GetPlayers()) do
+				if other ~= LocalPlayer and other.Character and rivalIdx < 8 then
+					local oHrp = other.Character:FindFirstChild("HumanoidRootPart")
+					if oHrp and oHrp:IsA("BasePart") and oHrp.Position.Z > 0.5 then
+						rivalIdx += 1
+						local rDot = rivalMiniDots[rivalIdx]
+						rDot.Visible = true
+						rDot.Position = UDim2.fromScale(
+							math.clamp(oHrp.Position.X / GameConfig.FloorWidth, 0, 1),
+							math.clamp(oHrp.Position.Z / GameConfig.FloorHeight, 0, 1)
+						)
+					end
+				end
+			end
+			local botFolder = workspace:FindFirstChild("QS_BotRacers")
+			if botFolder then
+				for _, bm in ipairs(botFolder:GetChildren()) do
+					if rivalIdx >= 8 then
+						break
+					end
+					local bHrp = bm:FindFirstChild("HumanoidRootPart")
+					if bHrp and bHrp:IsA("BasePart") and bHrp.Position.Z > 0.5 then
+						rivalIdx += 1
+						local rDot = rivalMiniDots[rivalIdx]
+						rDot.Visible = true
+						rDot.Position = UDim2.fromScale(
+							math.clamp(bHrp.Position.X / GameConfig.FloorWidth, 0, 1),
+							math.clamp(bHrp.Position.Z / GameConfig.FloorHeight, 0, 1)
+						)
+					end
+				end
+			end
+		end
+		for i = rivalIdx + 1, 8 do
+			rivalMiniDots[i].Visible = false
+		end
+
 		for numId, dot in pairs(npcMiniDots) do
 			local snap = ClientState.npcs[numId]
-			if snap and (now - snap.lastSeenAt) < 0.65 and snap.stateCode ~= 0 then
+			if not mmCollapsed and snap and (now - snap.lastSeenAt) < 0.65 and snap.stateCode ~= 0 then
 				dot.Visible = true
 				dot.Position = UDim2.fromScale(
 					math.clamp(snap.x / GameConfig.FloorWidth, 0, 1),

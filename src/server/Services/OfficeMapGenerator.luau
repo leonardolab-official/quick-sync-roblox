@@ -17,13 +17,18 @@ local OfficeLayoutConfig = require(Shared.Config.OfficeLayoutConfig)
 local OfficePropFactory = require(Shared.Core.OfficePropFactory)
 local PropsConfig = require(Shared.Config.PropsConfig)
 
-local OfficeMapGenerator = {}
+local OfficeMapGenerator = {
+	MAP_SCHEMA_VERSION = 5,
+}
 
 local function makePart(parent: Instance, props: { [string]: any }): Part
 	local p = Instance.new("Part")
 	p.Anchored = true
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
+	if props.Shape then
+		p.Shape = props.Shape
+	end
 	p.Material = props.Material or Enum.Material.SmoothPlastic
 	p.Name = props.Name or "Part"
 	p.Size = props.Size or Vector3.new(4, 1, 4)
@@ -173,6 +178,7 @@ function OfficeMapGenerator.build(targetWorkspace: Workspace, grayboxOnly: boole
 
 	local mapRoot = Instance.new("Folder")
 	mapRoot.Name = "OfficeMap"
+	mapRoot:SetAttribute("MapSchemaVersion", OfficeMapGenerator.MAP_SCHEMA_VERSION)
 	CollectionService:AddTag(mapRoot, GameConfig.Tags.MapRoot)
 
 	local floorsFolder = Instance.new("Folder")
@@ -207,9 +213,18 @@ function OfficeMapGenerator.build(targetWorkspace: Workspace, grayboxOnly: boole
 	decorFolder.Name = "DecorAndLights"
 	decorFolder.Parent = mapRoot
 
-	-- 1. Main Carpet Floor & Zone Rugs
+	-- 1. Main Carpet Floor, Under-Map Safety Catch Slab & Zone Rugs
 	local W = GameConfig.FloorWidth
 	local H = GameConfig.FloorHeight
+	makePart(floorsFolder, {
+		Name = "SafetyCatchFloor",
+		Size = Vector3.new(320.0, 4.0, 260.0),
+		Position = Vector3.new(W * 0.5, -2.5, 25.0),
+		Transparency = 1,
+		CanCollide = true,
+		CanQuery = false,
+		CastShadow = false,
+	})
 	makePart(floorsFolder, {
 		Name = "OfficeCarpet",
 		Size = Vector3.new(W + 4, 1.0, H + 4),
@@ -496,40 +511,65 @@ function OfficeMapGenerator.build(targetWorkspace: Workspace, grayboxOnly: boole
 	mapRoot.Parent = targetWorkspace
 
 	-- =========================================================================
-	-- BREAK ROOM / ELEVATOR LOBBY HUB (Z: -38 .. -2, beyond South Glass Exit)
+	-- BREAK ROOM / ELEVATOR LOBBY HUB (Z: -38 .. +0.7, sealed flush to South Exit)
 	-- =========================================================================
 	local lobbyRoot = Instance.new("Folder")
 	lobbyRoot.Name = "BreakRoomLobby"
+	lobbyRoot:SetAttribute("MapSchemaVersion", OfficeMapGenerator.MAP_SCHEMA_VERSION)
 
 	local lb = OfficeLayoutConfig.Lobby.bounds
 	makePart(lobbyRoot, {
 		Name = "LobbyFloor",
-		Size = Vector3.new(lb.maxX - lb.minX, 1.0, lb.maxZ - lb.minZ),
-		Position = Vector3.new((lb.minX + lb.maxX) * 0.5, -0.5, (lb.minZ + lb.maxZ) * 0.5),
+		Size = Vector3.new(W + 8.0, 1.0, 46.0),
+		Position = Vector3.new(W * 0.5, -0.5, -19.0),
 		Color = Color3.fromHex("#C8BFA8"),
 		Material = Enum.Material.Marble,
 		CastShadow = false,
 	})
 
-	-- Perimeter safety rails around Lobby
+	-- Hermetically sealed 9.5-stud perimeter walls around Break Room Lobby (zero void gaps!)
+	local wallSpanX = (lb.maxX - lb.minX) + 1.6
+	local wallSpanZ = (0.9 - lb.minZ) + 0.8
 	makePart(lobbyRoot, {
 		Name = "LobbyBackWall",
-		Size = Vector3.new(lb.maxX - lb.minX, 7.5, 1.0),
-		Position = Vector3.new((lb.minX + lb.maxX) * 0.5, 3.75, lb.minZ),
+		Size = Vector3.new(wallSpanX, 9.5, 1.2),
+		Position = Vector3.new((lb.minX + lb.maxX) * 0.5, 4.75, lb.minZ),
 		Color = Color3.fromHex("#E4D5BC"),
 	})
 	makePart(lobbyRoot, {
 		Name = "LobbyWestWall",
-		Size = Vector3.new(1.0, 7.5, lb.maxZ - lb.minZ),
-		Position = Vector3.new(lb.minX, 3.75, (lb.minZ + lb.maxZ) * 0.5),
+		Size = Vector3.new(1.2, 9.5, wallSpanZ),
+		Position = Vector3.new(lb.minX, 4.75, (lb.minZ + 0.9) * 0.5),
 		Color = Color3.fromHex("#E4D5BC"),
 	})
 	makePart(lobbyRoot, {
 		Name = "LobbyEastWall",
-		Size = Vector3.new(1.0, 7.5, lb.maxZ - lb.minZ),
-		Position = Vector3.new(lb.maxX, 3.75, (lb.minZ + lb.maxZ) * 0.5),
+		Size = Vector3.new(1.2, 9.5, wallSpanZ),
+		Position = Vector3.new(lb.maxX, 4.75, (lb.minZ + 0.9) * 0.5),
 		Color = Color3.fromHex("#E4D5BC"),
 	})
+
+	-- Translucent Glass Entrance Doors sealing Break Room from Office Floor (X: 16.5 .. 28.5, Z = 0.0)
+	makePart(lobbyRoot, {
+		Name = "LobbyExitGlassDoors",
+		Size = Vector3.new(12.2, 9.5, 0.6),
+		Position = Vector3.new(ez.x, 4.75, 0.0),
+		Color = Color3.fromHex("#9EC8DC"),
+		Material = Enum.Material.Glass,
+		Transparency = 0.55,
+		CanCollide = true,
+		CanQuery = false,
+		CastShadow = false,
+	})
+	makeSurfaceSign(
+		lobbyRoot,
+		"LobbyEntranceSign",
+		"18:00 OFFICE DOORS — STEP ON A SHIFT PAD OR CLICK [▶ START SHIFT]\n辦公室大門 — 企上投票格或按左上角 [▶ 立即開波]",
+		Vector3.new(ez.x, 6.2, -0.45),
+		Vector3.new(11.4, 1.8, 0.18),
+		"#000080",
+		"#FFE14A"
+	)
 
 	-- Default Roblox SpawnLocation in Break Room Lobby
 	local spawnLoc = Instance.new("SpawnLocation")
@@ -543,7 +583,7 @@ function OfficeMapGenerator.build(targetWorkspace: Workspace, grayboxOnly: boole
 	spawnLoc.CanCollide = false
 	spawnLoc.Parent = lobbyRoot
 
-	-- 3 Physical Floor Vote Pads (Audit Fix C3)
+	-- 3 Physical Floor Vote / Quick-Start Pads (Audit Fix C3)
 	for _, vp in ipairs(OfficeLayoutConfig.Lobby.votePads) do
 		local pad = makePart(lobbyRoot, {
 			Name = `VotePad_{vp.padId}`,
@@ -571,7 +611,7 @@ function OfficeMapGenerator.build(targetWorkspace: Workspace, grayboxOnly: boole
 		title.TextScaled = true
 		title.TextColor3 = Color3.new(1, 1, 1)
 		title.TextStrokeTransparency = 0.2
-		title.Text = `VOTE OPTION {vp.padId}\n(0 Votes)`
+		title.Text = `STEP TO START SHIFT #{vp.padId}`
 		title.Parent = sg
 	end
 
@@ -623,19 +663,41 @@ function OfficeMapGenerator.build(targetWorkspace: Workspace, grayboxOnly: boole
 		CastShadow = false,
 	})
 
-	-- Physical Win95 Paycheck Supply & Cubicle Shop Kiosk in Break Room
+	-- Physical Win95 Paycheck Supply & Cubicle Shop Kiosk in Break Room (opens via intentional ProximityPrompt, never forced!)
 	local shopKiosk = makePart(lobbyRoot, {
 		Name = "PaycheckShopKiosk",
 		Size = Vector3.new(5.5, 4.6, 3.5),
 		Position = Vector3.new(18.5, 2.3, -24.0),
 		Color = Color3.fromHex("#C0C0C0"),
-		CanTouch = true,
+		CanTouch = false,
 	})
 	shopKiosk:SetAttribute("IsShopKiosk", true)
+
+	local shopPrompt = Instance.new("ProximityPrompt")
+	shopPrompt.Name = "ShopKioskPrompt"
+	shopPrompt.ObjectText = "PAYCHECK.EXE"
+	shopPrompt.ActionText = "Open Shop & Cosmetics"
+	shopPrompt.HoldDuration = 0
+	shopPrompt.KeyboardKeyCode = Enum.KeyCode.E
+	shopPrompt.GamepadKeyCode = Enum.KeyCode.ButtonX
+	shopPrompt.ClickablePrompt = true
+	shopPrompt.RequiresLineOfSight = false
+	shopPrompt.MaxActivationDistance = 9.5
+	shopPrompt.Parent = shopKiosk
+
+	-- Live 3D Desk Decor Preview Pedestal next to Shop Kiosk
+	makePart(lobbyRoot, {
+		Name = "ShopDecorPreviewPedestal",
+		Size = Vector3.new(2.8, 2.8, 2.4),
+		Position = Vector3.new(23.2, 1.4, -24.0),
+		Color = Color3.fromHex("#C4A16A"),
+		Material = Enum.Material.Wood,
+	})
+
 	makeSurfaceSign(
 		lobbyRoot,
 		"PaycheckShopSign",
-		"PAYCHECK SHOP $\n領呔 · 暗器 · 辦公枱佈置",
+		"PAYCHECK SHOP $ [PRESS E]\n領呔 · 暗器 · 辦公枱佈置",
 		Vector3.new(18.5, 5.5, -24.0),
 		Vector3.new(6.8, 1.8, 0.3),
 		"#000080",

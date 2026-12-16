@@ -141,6 +141,117 @@ function AvatarDressService.init()
 	end
 end
 
+function AvatarDressService.setHeldThrowableVisual(character: Model?, itemType: string?, skinHex: string?)
+	if not character then
+		return
+	end
+	local existing = character:FindFirstChild("QS_HeldItemProp")
+	if existing then
+		existing:Destroy()
+	end
+	if not itemType or itemType == "" then
+		return
+	end
+
+	local hand = (
+		character:FindFirstChild("RightHand")
+		or character:FindFirstChild("RightLowerArm")
+		or character:FindFirstChild("Right Arm")
+	) :: BasePart?
+	if not hand then
+		return
+	end
+
+	local holder = Instance.new("Model")
+	holder.Name = "QS_HeldItemProp"
+	holder.Parent = character
+
+	local useCustomSkin = skinHex ~= nil and skinHex ~= "" and skinHex ~= "#F7F5EE"
+	local customColor = if useCustomSkin then Color3.fromHex(skinHex :: string) else nil
+
+	local function weldHandPart(name: string, size: Vector3, color: Color3, mat: Enum.Material, offset: CFrame): Part
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.Color = color
+		p.Material = mat
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Massless = true
+		p.CastShadow = false
+		p.CollisionGroup = GameConfig.CollisionGroups.Players
+		p.CFrame = hand.CFrame * offset
+		p.Parent = holder
+
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = hand
+		weld.Part1 = p
+		weld.Parent = p
+		return p
+	end
+
+	if itemType == "can" then
+		weldHandPart(
+			"CanBody",
+			Vector3.new(0.48, 0.78, 0.48),
+			customColor or Color3.fromHex("#E53935"),
+			Enum.Material.Metal,
+			CFrame.new(0, -0.22, -0.34)
+		)
+		weldHandPart(
+			"CanTop",
+			Vector3.new(0.42, 0.08, 0.42),
+			Color3.fromHex("#D5DCE2"),
+			Enum.Material.Metal,
+			CFrame.new(0, 0.19, -0.34)
+		)
+	elseif itemType == "stapler" then
+		weldHandPart(
+			"StaplerBase",
+			Vector3.new(0.32, 0.22, 0.85),
+			Color3.fromHex("#2A2E33"),
+			Enum.Material.Metal,
+			CFrame.new(0, -0.26, -0.42)
+		)
+		weldHandPart(
+			"StaplerTop",
+			Vector3.new(0.30, 0.24, 0.82),
+			customColor or Color3.fromHex("#3B6EE8"),
+			Enum.Material.SmoothPlastic,
+			CFrame.new(0, -0.06, -0.42) * CFrame.Angles(0.08, 0, 0)
+		)
+	else
+		-- Coffee Mug (or Lobby Throwable Skin Preview)
+		weldHandPart(
+			"MugBody",
+			Vector3.new(0.56, 0.68, 0.56),
+			customColor or Color3.fromHex("#F7F5EE"),
+			if useCustomSkin then Enum.Material.Metal else Enum.Material.SmoothPlastic,
+			CFrame.new(0, -0.22, -0.38)
+		)
+		weldHandPart(
+			"CoffeeFill",
+			Vector3.new(0.44, 0.08, 0.44),
+			Color3.fromHex("#4B2E1E"),
+			Enum.Material.SmoothPlastic,
+			CFrame.new(0, 0.11, -0.38)
+		)
+	end
+end
+
+function AvatarDressService.applyLobbyTieAndLanyard(player: Player, tieHex: string?)
+	local character = player.Character
+	if not character then
+		return
+	end
+	applyPlayerCollisionAndNoJump(character)
+	local slotIdx = ((math.abs(player.UserId) % #GameConfig.RacerColors) + 1)
+	local badgeColor = GameConfig.RacerColors[slotIdx]
+	local tieColor = Color3.fromHex(tieHex or "#1A3A6B")
+	attachOfficeLanyardAndTie(character, badgeColor, tieColor)
+end
+
 --[[
 	Normalizes proportions & limb meshes for fair 3.4-stud desk stealth, filters oversized wings/back items,
 	and equips the color-coded Office Lanyard + Tie for the active shift.
@@ -165,6 +276,7 @@ function AvatarDressService.applyRaceDressCode(
 
 	local function dressCurrentRig(targetChar: Model)
 		applyPlayerCollisionAndNoJump(targetChar)
+		AvatarDressService.setHeldThrowableVisual(targetChar, nil, nil)
 
 		-- Hide oversized back/wing/aura accessories during the race (Audit Fix B2)
 		local hidden: { BasePart } = {}
@@ -192,7 +304,7 @@ function AvatarDressService.applyRaceDressCode(
 	dressCurrentRig(character)
 
 	-- Normalize non-standard R15 scales/meshes asynchronously for real accounts (UserId > 0)
-	if player.UserId > 0 then
+	if player.UserId > 0 and hum.RigType == Enum.HumanoidRigType.R15 then
 		task.spawn(function()
 			if player.Character ~= character or not character.Parent or not hum.Parent then
 				return
@@ -244,7 +356,7 @@ function AvatarDressService.applyRaceDressCode(
 	end
 end
 
-function AvatarDressService.restoreLobbyAppearance(player: Player)
+function AvatarDressService.restoreLobbyAppearance(player: Player, tieHex: string?)
 	local list = hiddenAccessoryHandles[player]
 	if list then
 		for _, handle in ipairs(list) do
@@ -258,6 +370,7 @@ function AvatarDressService.restoreLobbyAppearance(player: Player)
 
 	local character = player.Character
 	if character then
+		AvatarDressService.setHeldThrowableVisual(character, nil, nil)
 		local hum = character:FindFirstChildOfClass("Humanoid")
 		if hum then
 			hum.WalkSpeed = GameConfig.WalkSpeed
@@ -267,6 +380,7 @@ function AvatarDressService.restoreLobbyAppearance(player: Player)
 		if hrp and hrp:IsA("BasePart") then
 			hrp.Anchored = false
 		end
+		AvatarDressService.applyLobbyTieAndLanyard(player, tieHex)
 	end
 end
 

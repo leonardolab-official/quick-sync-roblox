@@ -29,12 +29,12 @@ local STRINGS = {
 		},
 
 		phase = {
-			Intermission = "BREAK ROOM — NEXT SHIFT SOON",
-			Voting = "STEP ON A PAD TO VOTE NEXT SHIFT!",
+			Intermission = "BREAK ROOM — STEP ON A PAD OR CLICK [▶ START]",
+			Voting = "STEP ON A PAD TO PICK NEXT SHIFT!",
 			SeatedIntro = "17:59 — GET READY TO CLOCK OUT...",
 			Racing = "18:00 — SLIP OUT OF THE OFFICE!",
 			Podium = "SHIFT COMPLETE — ELEVATOR RESULTS",
-			SoloTrial = "18:00 — SOLO TIME TRIAL (WAITING FOR COWORKERS)",
+			SoloTrial = "18:00 — SOLO SHIFT LIVE! DO TASK & EXIT TOP!",
 		},
 
 		ftue = {
@@ -91,6 +91,8 @@ local STRINGS = {
 			lightsBack = "Got the lights back on!",
 			adaBye = "Good night! See you tomorrow!",
 			adaAlert = "Heading out early today?!",
+			trainerSpot = "Spotted! Press [SHIFT / CROUCH] behind the sofa!",
+			trainerHide = "Nice crouch! Behind 3.4-stud cover = INVISIBLE!",
 		},
 
 		superlatives = {
@@ -98,6 +100,37 @@ local STRINGS = {
 			menace = "Office Menace (Top Saboteur)",
 			bestFriend = "Boss's Best Friend (Most Synced)",
 			photoFinish = "Photo Finish (<2s Left!)",
+		},
+
+		statusBars = {
+			detention = "QUICK SYNC DETENTION — %.1fs (Task Progress Saved!)",
+			socialHold = "COWORKER SMALL TALK — %.1fs (MASH SPACE / TAP!)",
+			stunned = "DIZZY STUN — %.1fs",
+			stickySlow = "STICKY SODA SHOES (65%% SPEED) — %.1fs",
+			graceShield = "GRACE SHIELD (INVISIBLE & IMMUNE) — %.1fs",
+		},
+
+		ui = {
+			crouch = "CROUCH",
+			crouched = "CROUCHED",
+			dropItem = "DROP [Q]",
+			topView = "TOP VIEW",
+			nextRacer = "NEXT RACER",
+			practiceBear = "PRACTICE BEAR",
+			lastElevatorClosing = "LAST ELEVATOR CLOSING: %.1fs!",
+			podiumHeader = "%s — ELEVATOR RESULTS",
+			nextShiftBtn = "▶ READY NEXT SHIFT (%d/%d)",
+			nextShiftSolo = "▶ NEXT SHIFT NOW",
+			escapedCounter = "OUT: %d/%d",
+			shoppingPaused = "BREAK ROOM — SHOPPING (TIMER PAUSED)",
+			afkOn = "AFK: ON",
+			afkOff = "AFK: OFF",
+			exitOpenBeacon = "▲ EXIT OPEN! CLOCK OUT HERE!",
+			pcKeybinds = "[Shift/C] Crouch · [E] Use/Swap · [F/Click] Throw · [Q] Drop",
+			dailyFirstBonus = "★ DAILY 1ST ESCAPE BONUS: +$%d!",
+			itemDropped = "Dropped held item quietly.",
+			howToTitle = "HOW TO PLAY — QUICK SYNC? (18:00 RACE)",
+			howToBody = "1. COMPLETE YOUR TASK:\n   Follow the yellow arrow / minimap dot to your glowing desk task and press [E] or click the 3D prompt.\n\n2. HIDE & SABOTAGE RIVALS:\n   • [Shift / C] or [CROUCH]: Hide behind desks, sofas & planters (vision cones stop at cover!).\n   • [E / USE]: Trigger Copier, Microwave, Phones, WC Flood, 10s Blackout, or yank Boss Blinds!\n   • [Click / F / THROW]: Lob Coffee Mugs (summons Boss!), Soda Cans (sticky slow), or Staplers! Press [Q] to drop.\n\n3. ESCAPE AT THE TOP EXIT:\n   Sprint through the green South Glass Exit at the TOP of your screen before the 25s Last Elevator closes!",
 		},
 	},
 
@@ -119,12 +152,12 @@ local STRINGS = {
 		},
 
 		phase = {
-			Intermission = "茶水間休息 — 準備下一更",
+			Intermission = "茶水間休息 — 企上投票格或按 [▶ 開波]",
 			Voting = "企上投票格揀下一日！",
 			SeatedIntro = "17:59 — 扮工倒數準備閃人...",
 			Racing = "18:00 — 準時執嘢閃人！",
 			Podium = "收工結算 — 電梯大堂榜",
-			SoloTrial = "18:00 — 單人計時練習 (等緊同事入嚟)",
+			SoloTrial = "18:00 — 單人收工計時賽：做埋手尾衝出南門！",
 		},
 
 		ftue = {
@@ -181,6 +214,8 @@ local STRINGS = {
 			lightsBack = "開返盞大燈啦！",
 			adaBye = "拜拜，聽日見！",
 			adaAlert = "咦，今日咁早收工呀？！",
+			trainerSpot = "見到你啦！按 [SHIFT / 踎低] 匿喺梳化後面！",
+			trainerHide = "踎得好！匿喺矮掩體後面就完全睇你唔到！",
 		},
 
 		superlatives = {
@@ -188,6 +223,37 @@ local STRINGS = {
 			menace = "辦公室二五仔 (陷害最多人)",
 			bestFriend = "老細愛將 (被捉傾偈最多)",
 			photoFinish = "壓線入𨋢 (<2秒極限逃脫)",
+		},
+
+		statusBars = {
+			detention = "老細捉住傾偈 — %.1f秒（任務進度已保留！）",
+			socialHold = "同事捉住吹水 — %.1f秒（狂撳空白鍵／點頭！）",
+			stunned = "頭暈失平衡 — %.1f秒",
+			stickySlow = "汽水黐腳減速 (65%% 速度) — %.1f秒",
+			graceShield = "無敵保護罩（隱形免暈）— %.1f秒",
+		},
+
+		ui = {
+			crouch = "踎低",
+			crouched = "已踎低",
+			dropItem = "放低 [Q]",
+			topView = "全層俯視",
+			nextRacer = "切換對手",
+			practiceBear = "潛行練習",
+			lastElevatorClosing = "尾班𨋢關門倒數：%.1f秒！",
+			podiumHeader = "%s — 電梯大堂結算榜",
+			nextShiftBtn = "▶ 準備下一場 (%d/%d)",
+			nextShiftSolo = "▶ 立即下一場",
+			escapedCounter = "已閃: %d/%d",
+			shoppingPaused = "茶水間 — 選購裝備中（倒數暫停）",
+			afkOn = "暫離: 開",
+			afkOff = "暫離: 關",
+			exitOpenBeacon = "▲ 出口已開！快衝出玻璃門！",
+			pcKeybinds = "[Shift/C] 踎低 · [E] 互動/換物 · [F/左鍵] 掟出 · [Q] 放低",
+			dailyFirstBonus = "★ 今日首場準時收工獎金：+$%d！",
+			itemDropped = "已靜靜放低手上物品。",
+			howToTitle = "玩法指南 — 好快，傾兩句？ (18:00 閃人競賽)",
+			howToBody = "1. 完成收工手尾：\n   跟住黃色箭嘴／小地圖橙點去發光任務位，按 [E] 或直接點擊 3D 提示完成手尾。\n\n2. 潛行匿藏＋整蠱對手：\n   • [Shift / C] 或 [踎低]：匿喺辦公枱、梳化及花槽後面（視線扇形會被矮掩體擋住！）。\n   • [E / 互動]：開影印機、微波爐、電話引開人，整爆廁所水、熄總掣停電 10 秒，或拉開老細百葉簾出賣對手！\n   • [左鍵 / F / 掟出]：飛出熱咖啡杯（引老細殺到！）、汽水罐（黐腳減速）或釘書機！按 [Q] 可靜靜放低。\n\n3. 衝出畫面頂部玻璃門：\n   完成手尾後即衝去上方綠色南面玻璃門，頭位出門後尾班𨋢 25 秒關門！",
 		},
 	},
 }

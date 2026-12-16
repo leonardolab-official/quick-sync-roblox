@@ -129,24 +129,24 @@ local function refreshCharacterRig(rt: PlayerAnimRuntime, character: Model)
 	for _, desc in ipairs(character:GetDescendants()) do
 		if desc:IsA("Motor6D") then
 			local jName = desc.Name
-			if jName == "Root" then
-				joints.Root = desc
+			if jName == "Root" or jName == "RootJoint" then
+				joints.Root = joints.Root or desc
 			elseif jName == "Waist" then
 				joints.Waist = desc
 			elseif jName == "Neck" then
 				joints.Neck = desc
-			elseif jName == "LeftShoulder" then
-				joints.LeftShoulder = desc
-			elseif jName == "RightShoulder" then
-				joints.RightShoulder = desc
+			elseif jName == "LeftShoulder" or jName == "Left Shoulder" then
+				joints.LeftShoulder = joints.LeftShoulder or desc
+			elseif jName == "RightShoulder" or jName == "Right Shoulder" then
+				joints.RightShoulder = joints.RightShoulder or desc
 			elseif jName == "LeftElbow" then
 				joints.LeftElbow = desc
 			elseif jName == "RightElbow" then
 				joints.RightElbow = desc
-			elseif jName == "LeftHip" then
-				joints.LeftHip = desc
-			elseif jName == "RightHip" then
-				joints.RightHip = desc
+			elseif jName == "LeftHip" or jName == "Left Hip" then
+				joints.LeftHip = joints.LeftHip or desc
+			elseif jName == "RightHip" or jName == "Right Hip" then
+				joints.RightHip = joints.RightHip or desc
 			elseif jName == "LeftKnee" then
 				joints.LeftKnee = desc
 			elseif jName == "RightKnee" then
@@ -506,7 +506,7 @@ function PlayerAnimationController.init()
 	end)
 
 	-- Apply hybrid AnimationTrack / Procedural Motor6D transforms right after Roblox's Animator step
-	RunService.Stepped:Connect(function(_time: number, rawDt: number)
+	RunService.PreSimulation:Connect(function(rawDt: number)
 		local dt = math.min(0.05, rawDt)
 		local now = os.clock()
 

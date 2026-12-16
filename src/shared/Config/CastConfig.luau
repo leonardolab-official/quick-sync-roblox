@@ -232,7 +232,7 @@ local CAST_LIST: { CastSpec } = {
 		catchRadius = 0,
 		chatLineEn = "Nice crouch! Behind sofas = invisible!",
 		chatLineZh = "踎得好！匿喺梳化後面就睇你唔到！",
-		home = { x = 104.0, z = -13.0, angle = 0 },
+		home = { x = 104.0, z = -13.0, angle = math.pi },
 	},
 }
 
@@ -301,8 +301,8 @@ local PATROLS: { [string]: { Waypoint } } = {
 		{ x = 39.0, z = 56.0, pause = 1.1, face = math.pi },
 	},
 	trainer = {
-		{ x = 98.0, z = -13.0, pause = 1.4, face = 0 },
-		{ x = 110.0, z = -13.0, pause = 1.4, face = 0 },
+		{ x = 98.0, z = -13.0, pause = 1.4, face = math.pi },
+		{ x = 110.0, z = -13.0, pause = 1.4, face = math.pi },
 	},
 }
 

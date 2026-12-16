@@ -96,22 +96,26 @@ function InteractPriority.findBestPrompt(ctx: EvalContext): PromptCandidate?
 		return bestFixed
 	end
 
-	-- Priority 3: Pick Up Portable Throwable (when hands are empty)
-	if ctx.heldItemId == nil then
+	-- Priority 3: Pick Up or Swap Portable Throwable
+	do
 		local bestPick: PromptCandidate? = nil
 		local bestPickD = math.huge
 		for _, node in ipairs(PropsConfig.PickupNodes) do
 			if not ctx.availablePickups[node.id] then
 				continue
 			end
+			if ctx.heldItemId == node.id then
+				continue
+			end
 			local d = math.hypot(ctx.playerX - node.x, ctx.playerZ - node.z)
 			if d <= node.interactRadius and d < bestPickD then
 				bestPickD = d
+				local isSwap = (ctx.heldItemId ~= nil)
 				bestPick = {
 					kind = "pickup",
 					targetId = node.id,
-					labelEn = `Pick Up {node.nameEn}`,
-					labelZh = `執起{node.nameZh}`,
+					labelEn = if isSwap then `Swap for {node.nameEn}` else `Pick Up {node.nameEn}`,
+					labelZh = if isSwap then `換成{node.nameZh}` else `執起{node.nameZh}`,
 					distance = d,
 				}
 			end

@@ -31,9 +31,19 @@ local ShopService = require(Services.ShopService)
 Remotes.initServer()
 AvatarDressService.init()
 
--- 2. Ensure Workspace.OfficeMap & BreakRoomLobby exist (zero-setup Rojo Play support!)
-if not workspace:FindFirstChild("OfficeMap") then
-	print("[QuickSync] Workspace.OfficeMap not found — generating 132x88 3D-furnished office & BreakRoomLobby...")
+-- 2. Ensure Workspace.OfficeMap & BreakRoomLobby match current schema (rebuilds stale/partial Studio maps!)
+local existingMap = workspace:FindFirstChild("OfficeMap")
+local existingLobby = workspace:FindFirstChild("BreakRoomLobby")
+local stationsFolder = if existingMap then existingMap:FindFirstChild("ObjectiveStations") else nil
+local mapIsCurrent = existingMap ~= nil
+	and existingLobby ~= nil
+	and existingMap:GetAttribute("MapSchemaVersion") == OfficeMapGenerator.MAP_SCHEMA_VERSION
+	and existingLobby:GetAttribute("MapSchemaVersion") == OfficeMapGenerator.MAP_SCHEMA_VERSION
+	and stationsFolder ~= nil
+	and #stationsFolder:GetChildren() > 0
+
+if not mapIsCurrent then
+	print(`[QuickSync] Building/upgrading Workspace.OfficeMap & BreakRoomLobby (Schema v{OfficeMapGenerator.MAP_SCHEMA_VERSION})...`)
 	OfficeMapGenerator.build(workspace)
 end
 MapSolids.invalidateCache()
@@ -111,6 +121,21 @@ Remotes.Reliable("ChallengeActionReq").OnServerEvent:Connect(function(player: Pl
 	ChallengeBadgeService.handleAction(player, actionType, challengeId)
 end)
 
+Remotes.Reliable("ClientReadyReq").OnServerEvent:Connect(function(player: Player)
+	MatchManager.onClientReady(player)
+	SabotageService.syncWorldProps()
+	ShopService.syncToClient(player)
+	ChallengeBadgeService.syncToClient(player)
+end)
+
+Remotes.Reliable("MatchControlReq").OnServerEvent:Connect(function(player: Player, command: any, arg: any)
+	if typeof(command) ~= "string" or #command > 24 then
+		return
+	end
+	local cleanArg = if typeof(arg) == "string" and #arg <= 48 then arg else nil
+	MatchManager.handleMatchControl(player, command, cleanArg)
+end)
+
 -- 5. Start Continuous Shift Loop
 MatchManager.init()
-print("[QuickSync] Server booted successfully (v4 8-Bot Soak, Daily/Weekly Challenges & BadgeService Spec).")
+print("[QuickSync] Server booted successfully (v5 Sealed Map Bounds, Live Handshake & Responsive Shop).")

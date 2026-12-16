@@ -68,11 +68,29 @@ local ClientState = {
 
 	isCrouched = false,
 	detentionLeft = 0.0,
+	detentionTotal = 4.3,
 	inDeskLecture = false,
 	socialHoldLeft = 0.0,
+	socialHoldTotal = 2.5,
 	stunLeft = 0.0,
+	stunTotal = 1.6,
 	stickySlowLeft = 0.0,
+	stickySlowTotal = 3.5,
 	shieldLeft = 0.0,
+	shieldTotal = 2.5,
+
+	-- Live Match & Lobby UX Counters
+	escapedCount = 0,
+	totalRacers = 0,
+	podiumReadyCount = 0,
+	podiumTotalHumans = 1,
+	shoppingPaused = false,
+	isAfkBenched = false,
+
+	-- Local Preferences & Modal Flags
+	audioMuted = false,
+	howToOpen = false,
+	minimapCollapsed = false,
 
 	-- Replicated World Sandbox
 	propCooldowns = {} :: { [string]: number },
@@ -91,7 +109,7 @@ local ClientState = {
 
 	-- Win95 Paycheck Shop, Cubicle Decor, VIP Passes & Chaos Host State
 	shop = {
-		paycheckBucks = 150,
+		paycheckBucks = 450,
 		ownedItems = {
 			tie_classic_navy = true,
 			skin_default = true,
@@ -111,6 +129,8 @@ local ClientState = {
 		queuedMutatorId = nil :: string?,
 	},
 	shopWindowOpen = false,
+	shopStatusMessage = "" :: string,
+	podiumDismissed = false,
 
 	-- Daily/Weekly Shift Challenges & Roblox BadgeService Milestones
 	challenges = {

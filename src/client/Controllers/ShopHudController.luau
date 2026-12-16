@@ -11,6 +11,7 @@
 ]]
 
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -35,6 +36,7 @@ local WIN_NAVY = Color3.fromHex("#000080")
 local WIN_GREEN = Color3.fromHex("#137333")
 local WIN_READY = Color3.fromHex("#8CE99A")
 local WIN_GOLD = Color3.fromHex("#FFE14A")
+local WIN_RED = Color3.fromHex("#D93829")
 local WIN_DARK = Color3.fromHex("#0A0A0A")
 local WIN_MUTED = Color3.fromHex("#9AA2AA")
 
@@ -45,8 +47,31 @@ local ShopHudController = {}
 local activeTab: TabId = "ties"
 local selectedEmoteId = "fake_typing"
 local emoteMenuOpen = false
-local wasNearKiosk = false
 local rebuildListFn: (() -> ())? = nil
+
+local function bindButton(btn: GuiButton, onFire: () -> ())
+	local lastFired = 0.0
+	local function fireOnce()
+		local now = os.clock()
+		if now - lastFired < 0.09 then
+			return
+		end
+		lastFired = now
+		onFire()
+	end
+	btn.Activated:Connect(fireOnce)
+	btn.MouseButton1Click:Connect(fireOnce)
+end
+
+local function setShopStatus(msg: string, alsoToast: boolean?)
+	ClientState.shopStatusMessage = msg
+	if alsoToast then
+		ClientState.pushToast(msg, 2.8)
+	end
+	if rebuildListFn then
+		rebuildListFn()
+	end
+end
 
 local function styleWin95Box(frame: GuiObject, bg: Color3?, thickness: number?)
 	frame.BackgroundColor3 = bg or WIN_FACE
@@ -136,35 +161,99 @@ function ShopHudController.init()
 	local playerGui = LocalPlayer:WaitForChild("PlayerGui")
 	local isZh = (ClientState.locale == "zh-HK")
 
+	if ClientState.shopStatusMessage == "" then
+		ClientState.shopStatusMessage = if isZh
+			then "點擊任何物品即可購買或裝備（即時喺角色及茶水間預覽）！"
+			else "Click any item row to Buy, Equip, or Preview live on your avatar!"
+	end
+
 	local shopGui = Instance.new("ScreenGui")
 	shopGui.Name = "QS_Win95ShopGui"
 	shopGui.ResetOnSpawn = false
+	shopGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	shopGui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 	shopGui.DisplayOrder = 7
 	shopGui.Parent = playerGui
 
-	-- 1. Compact 2x2 Top-Left Lobby / Spectator Launcher Grid (portrait-safe & thumbstick-clear!)
+	local function closeAllShopMenus()
+		if ClientState.shopWindowOpen or emoteMenuOpen then
+			ClientState.shopWindowOpen = false
+			emoteMenuOpen = false
+			AudioLightingController.playUiSfx("uiClick")
+		end
+	end
+
+	-- Click-outside translucent backdrop so clicking anywhere outside PAYCHECK.EXE / Emote menu closes it!
+	local modalBackdrop = Instance.new("TextButton")
+	modalBackdrop.Name = "ModalBackdrop"
+	modalBackdrop.Position = UDim2.fromOffset(-60, -60)
+	modalBackdrop.Size = UDim2.new(1, 120, 1, 120)
+	modalBackdrop.BackgroundColor3 = Color3.new(0, 0, 0)
+	modalBackdrop.BackgroundTransparency = 0.55
+	modalBackdrop.BorderSizePixel = 0
+	modalBackdrop.AutoButtonColor = false
+	modalBackdrop.Text = ""
+	modalBackdrop.ZIndex = 2
+	modalBackdrop.Visible = false
+	modalBackdrop.Parent = shopGui
+	bindButton(modalBackdrop, closeAllShopMenus)
+
+	-- 1. Compact Top-Left Break Room Launcher Grid (Shift Start / Solo / 8-Bots + Shop + Tasks + Emotes + Chaos)
 	local launcherBar = Instance.new("Frame")
 	launcherBar.Name = "LobbyShopLauncher"
 	launcherBar.Position = UDim2.fromOffset(10, 8)
-	launcherBar.Size = UDim2.fromOffset(224, 62)
+	launcherBar.Size = UDim2.fromOffset(236, 96)
 	launcherBar.BackgroundTransparency = 1
+	launcherBar.ZIndex = 6
 	launcherBar.Parent = shopGui
+
+	local startShiftBtn = Instance.new("TextButton")
+	startShiftBtn.Name = "StartShiftBtn"
+	startShiftBtn.Size = UDim2.fromOffset(82, 28)
+	styleWin95Box(startShiftBtn, WIN_READY, 2)
+	startShiftBtn.Font = Enum.Font.GothamBlack
+	startShiftBtn.TextSize = 10
+	startShiftBtn.TextColor3 = WIN_DARK
+	startShiftBtn.Text = if isZh then "▶ 開波" else "▶ START"
+	startShiftBtn.Parent = launcherBar
+
+	local startSoloBtn = Instance.new("TextButton")
+	startSoloBtn.Name = "StartSoloBtn"
+	startSoloBtn.Position = UDim2.fromOffset(86, 0)
+	startSoloBtn.Size = UDim2.fromOffset(71, 28)
+	styleWin95Box(startSoloBtn, WIN_NOTE, 2)
+	startSoloBtn.Font = Enum.Font.GothamBlack
+	startSoloBtn.TextSize = 10
+	startSoloBtn.TextColor3 = WIN_DARK
+	startSoloBtn.Text = if isZh then "🏃 單人" else "🏃 SOLO"
+	startSoloBtn.Parent = launcherBar
+
+	local startBotsBtn = Instance.new("TextButton")
+	startBotsBtn.Name = "StartBotsBtn"
+	startBotsBtn.Position = UDim2.fromOffset(161, 0)
+	startBotsBtn.Size = UDim2.fromOffset(75, 28)
+	styleWin95Box(startBotsBtn, Color3.fromHex("#D0EBFF"), 2)
+	startBotsBtn.Font = Enum.Font.GothamBlack
+	startBotsBtn.TextSize = 10
+	startBotsBtn.TextColor3 = WIN_DARK
+	startBotsBtn.Text = if isZh then "▶ 8人AI" else "▶ 8-BOTS"
+	startBotsBtn.Parent = launcherBar
 
 	local shopToggleBtn = Instance.new("TextButton")
 	shopToggleBtn.Name = "OpenShopBtn"
-	shopToggleBtn.Size = UDim2.fromOffset(122, 28)
+	shopToggleBtn.Position = UDim2.fromOffset(0, 33)
+	shopToggleBtn.Size = UDim2.fromOffset(128, 28)
 	styleWin95Box(shopToggleBtn, WIN_GOLD, 2)
 	shopToggleBtn.Font = Enum.Font.GothamBlack
 	shopToggleBtn.TextSize = 11
 	shopToggleBtn.TextColor3 = WIN_DARK
-	shopToggleBtn.Text = if isZh then "商店 $150" else "SHOP $150"
+	shopToggleBtn.Text = if isZh then "商店 $450" else "SHOP $450"
 	shopToggleBtn.Parent = launcherBar
 
 	local tasksQuickBtn = Instance.new("TextButton")
 	tasksQuickBtn.Name = "TasksBtn"
-	tasksQuickBtn.Position = UDim2.fromOffset(128, 0)
-	tasksQuickBtn.Size = UDim2.fromOffset(96, 28)
+	tasksQuickBtn.Position = UDim2.fromOffset(134, 33)
+	tasksQuickBtn.Size = UDim2.fromOffset(102, 28)
 	styleWin95Box(tasksQuickBtn, WIN_NOTE, 2)
 	tasksQuickBtn.Font = Enum.Font.GothamBlack
 	tasksQuickBtn.TextSize = 11
@@ -174,8 +263,8 @@ function ShopHudController.init()
 
 	local emoteToggleBtn = Instance.new("TextButton")
 	emoteToggleBtn.Name = "EmoteMenuBtn"
-	emoteToggleBtn.Position = UDim2.fromOffset(0, 33)
-	emoteToggleBtn.Size = UDim2.fromOffset(122, 28)
+	emoteToggleBtn.Position = UDim2.fromOffset(0, 66)
+	emoteToggleBtn.Size = UDim2.fromOffset(128, 28)
 	styleWin95Box(emoteToggleBtn, WIN_FACE, 2)
 	emoteToggleBtn.Font = Enum.Font.GothamBlack
 	emoteToggleBtn.TextSize = 11
@@ -185,8 +274,8 @@ function ShopHudController.init()
 
 	local chaosQuickBtn = Instance.new("TextButton")
 	chaosQuickBtn.Name = "ChaosHostBtn"
-	chaosQuickBtn.Position = UDim2.fromOffset(128, 33)
-	chaosQuickBtn.Size = UDim2.fromOffset(96, 28)
+	chaosQuickBtn.Position = UDim2.fromOffset(134, 66)
+	chaosQuickBtn.Size = UDim2.fromOffset(102, 28)
 	styleWin95Box(chaosQuickBtn, Color3.fromHex("#FFD6D6"), 2)
 	chaosQuickBtn.Font = Enum.Font.GothamBlack
 	chaosQuickBtn.TextSize = 11
@@ -194,19 +283,56 @@ function ShopHudController.init()
 	chaosQuickBtn.Text = if isZh then "混亂 · AI" else "CHAOS / AI"
 	chaosQuickBtn.Parent = launcherBar
 
-	-- Quick 4-Emote Dropdown Menu under EMOTE [G]
+	-- Quick 4-Emote Dropdown Menu under EMOTE [G] (with title bar & [✕] close button!)
 	local emoteDropdown = Instance.new("Frame")
 	emoteDropdown.Name = "EmoteDropdown"
-	emoteDropdown.Position = UDim2.fromOffset(10, 74)
-	emoteDropdown.Size = UDim2.fromOffset(182, 134)
+	emoteDropdown.Position = UDim2.fromOffset(10, 108)
+	emoteDropdown.Size = UDim2.fromOffset(196, 158)
+	emoteDropdown.Active = true
+	emoteDropdown.ZIndex = 12
 	styleWin95Box(emoteDropdown, WIN_FACE, 2)
 	emoteDropdown.Visible = false
 	emoteDropdown.Parent = shopGui
 
+	local emoteHeader = Instance.new("Frame")
+	emoteHeader.Position = UDim2.fromOffset(3, 3)
+	emoteHeader.Size = UDim2.new(1, -6, 0, 22)
+	emoteHeader.BackgroundColor3 = WIN_NAVY
+	emoteHeader.BorderSizePixel = 0
+	emoteHeader.Parent = emoteDropdown
+
+	local emoteTitle = Instance.new("TextLabel")
+	emoteTitle.Position = UDim2.fromOffset(6, 0)
+	emoteTitle.Size = UDim2.new(1, -34, 1, 0)
+	emoteTitle.BackgroundTransparency = 1
+	emoteTitle.Font = Enum.Font.GothamBold
+	emoteTitle.TextSize = 11
+	emoteTitle.TextColor3 = Color3.new(1, 1, 1)
+	emoteTitle.TextXAlignment = Enum.TextXAlignment.Left
+	emoteTitle.Text = if isZh then "扮工動作選單" else "OFFICE EMOTES [G]"
+	emoteTitle.Parent = emoteHeader
+
+	local emoteCloseBtn = Instance.new("TextButton")
+	emoteCloseBtn.AnchorPoint = Vector2.new(1, 0.5)
+	emoteCloseBtn.Position = UDim2.new(1, -2, 0.5, 0)
+	emoteCloseBtn.Size = UDim2.fromOffset(22, 18)
+	emoteCloseBtn.BackgroundColor3 = WIN_RED
+	emoteCloseBtn.BorderSizePixel = 1
+	emoteCloseBtn.BorderColor3 = WIN_DARK
+	emoteCloseBtn.Font = Enum.Font.GothamBlack
+	emoteCloseBtn.TextSize = 11
+	emoteCloseBtn.TextColor3 = Color3.new(1, 1, 1)
+	emoteCloseBtn.Text = "✕"
+	emoteCloseBtn.Parent = emoteHeader
+	bindButton(emoteCloseBtn, function()
+		emoteMenuOpen = false
+		AudioLightingController.playUiSfx("uiClick")
+	end)
+
 	local emoteButtons: { [string]: TextButton } = {}
 	for idx, em in ipairs(ShopConfig.Emotes) do
 		local eb = Instance.new("TextButton")
-		eb.Position = UDim2.fromOffset(5, 5 + (idx - 1) * 31)
+		eb.Position = UDim2.fromOffset(5, 29 + (idx - 1) * 31)
 		eb.Size = UDim2.new(1, -10, 0, 27)
 		eb.BackgroundColor3 = WIN_FIELD
 		eb.BorderSizePixel = 1
@@ -218,7 +344,7 @@ function ShopHudController.init()
 		eb.Parent = emoteDropdown
 		emoteButtons[em.id] = eb
 
-		eb.Activated:Connect(function()
+		bindButton(eb, function()
 			emoteMenuOpen = false
 			emoteDropdown.Visible = false
 			ShopHudController.triggerQuickEmote(em.id)
@@ -230,7 +356,9 @@ function ShopHudController.init()
 	shopWin.Name = "PaycheckShopWindow"
 	shopWin.AnchorPoint = Vector2.new(0.5, 0.5)
 	shopWin.Position = UDim2.fromScale(0.5, 0.53)
-	shopWin.Size = UDim2.fromOffset(508, 344)
+	shopWin.Size = UDim2.fromOffset(516, 372)
+	shopWin.Active = true
+	shopWin.ZIndex = 10
 	styleWin95Box(shopWin, WIN_FACE, 2)
 	shopWin.Visible = false
 	shopWin.Parent = shopGui
@@ -241,53 +369,51 @@ function ShopHudController.init()
 
 	local titleBar = Instance.new("Frame")
 	titleBar.Position = UDim2.fromOffset(3, 3)
-	titleBar.Size = UDim2.new(1, -6, 0, 24)
+	titleBar.Size = UDim2.new(1, -6, 0, 26)
 	titleBar.BackgroundColor3 = WIN_NAVY
 	titleBar.BorderSizePixel = 0
 	titleBar.Parent = shopWin
 
 	local titleLbl = Instance.new("TextLabel")
 	titleLbl.Position = UDim2.fromOffset(8, 0)
-	titleLbl.Size = UDim2.new(1, -140, 1, 0)
+	titleLbl.Size = UDim2.new(1, -152, 1, 0)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Font = Enum.Font.GothamBold
 	titleLbl.TextSize = 12
 	titleLbl.TextColor3 = Color3.new(1, 1, 1)
 	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 	titleLbl.Text = if isZh
-		then "PAYCHECK.EXE — 福利部 · 任務獎章 · AI 及混亂主持"
+		then "PAYCHECK.EXE — 福利部 · 任務獎章 · AI 主持"
 		else "PAYCHECK.EXE — SHOP, CHALLENGES, BADGES & HOST"
 	titleLbl.Parent = titleBar
 
 	local balanceBadge = Instance.new("TextLabel")
 	balanceBadge.AnchorPoint = Vector2.new(1, 0.5)
-	balanceBadge.Position = UDim2.new(1, -28, 0.5, 0)
-	balanceBadge.Size = UDim2.fromOffset(96, 18)
+	balanceBadge.Position = UDim2.new(1, -40, 0.5, 0)
+	balanceBadge.Size = UDim2.fromOffset(96, 20)
 	balanceBadge.BackgroundColor3 = WIN_NOTE
 	balanceBadge.BorderSizePixel = 1
 	balanceBadge.BorderColor3 = WIN_DARK
 	balanceBadge.Font = Enum.Font.GothamBlack
 	balanceBadge.TextSize = 11
 	balanceBadge.TextColor3 = WIN_GREEN
-	balanceBadge.Text = "$150"
+	balanceBadge.Text = "$450"
 	balanceBadge.Parent = titleBar
 
 	local closeBtn = Instance.new("TextButton")
+	closeBtn.Name = "CloseShopBtn"
 	closeBtn.AnchorPoint = Vector2.new(1, 0.5)
 	closeBtn.Position = UDim2.new(1, -3, 0.5, 0)
-	closeBtn.Size = UDim2.fromOffset(20, 18)
-	closeBtn.BackgroundColor3 = WIN_FACE
+	closeBtn.Size = UDim2.fromOffset(32, 22)
+	closeBtn.BackgroundColor3 = WIN_RED
 	closeBtn.BorderSizePixel = 1
 	closeBtn.BorderColor3 = WIN_DARK
 	closeBtn.Font = Enum.Font.GothamBlack
-	closeBtn.TextSize = 11
-	closeBtn.TextColor3 = WIN_DARK
-	closeBtn.Text = "X"
+	closeBtn.TextSize = 13
+	closeBtn.TextColor3 = Color3.new(1, 1, 1)
+	closeBtn.Text = "✕"
 	closeBtn.Parent = titleBar
-
-	closeBtn.Activated:Connect(function()
-		ClientState.shopWindowOpen = false
-	end)
+	bindButton(closeBtn, closeAllShopMenus)
 
 	-- 8 Category Tabs
 	local tabDefs: { { id: TabId, en: string, zh: string } } = {
@@ -302,13 +428,13 @@ function ShopHudController.init()
 	}
 
 	local tabRow = Instance.new("Frame")
-	tabRow.Position = UDim2.fromOffset(6, 31)
+	tabRow.Position = UDim2.fromOffset(6, 33)
 	tabRow.Size = UDim2.new(1, -12, 0, 26)
 	tabRow.BackgroundTransparency = 1
 	tabRow.Parent = shopWin
 
 	local tabButtons: { [TabId]: TextButton } = {} :: any
-	local tabW = math.floor((496 - 7 * 2) / 8)
+	local tabW = math.floor((504 - 7 * 2) / 8)
 	for idx, td in ipairs(tabDefs) do
 		local tb = Instance.new("TextButton")
 		tb.Position = UDim2.fromOffset((idx - 1) * (tabW + 2), 0)
@@ -323,7 +449,7 @@ function ShopHudController.init()
 		tb.Parent = tabRow
 		tabButtons[td.id] = tb
 
-		tb.Activated:Connect(function()
+		bindButton(tb, function()
 			activeTab = td.id
 			AudioLightingController.playUiSfx("uiClick")
 			ShopHudController.refresh()
@@ -332,8 +458,8 @@ function ShopHudController.init()
 
 	-- Scrollable Catalog Field
 	local listFrame = Instance.new("ScrollingFrame")
-	listFrame.Position = UDim2.fromOffset(6, 61)
-	listFrame.Size = UDim2.new(1, -12, 1, -91)
+	listFrame.Position = UDim2.fromOffset(6, 63)
+	listFrame.Size = UDim2.new(1, -12, 1, -124)
 	listFrame.BackgroundColor3 = WIN_FIELD
 	listFrame.BorderSizePixel = 1
 	listFrame.BorderColor3 = Color3.fromHex("#808080")
@@ -354,18 +480,48 @@ function ShopHudController.init()
 	listPad.PaddingRight = UDim.new(0, 10)
 	listPad.Parent = listFrame
 
+	-- Live Win95 Action Feedback Strip (always tells the player what selecting an item did!)
+	local statusBanner = Instance.new("TextLabel")
+	statusBanner.Name = "ShopStatusBanner"
+	statusBanner.Position = UDim2.new(0, 6, 1, -56)
+	statusBanner.Size = UDim2.new(1, -12, 0, 23)
+	statusBanner.BackgroundColor3 = WIN_NOTE
+	statusBanner.BorderSizePixel = 1
+	statusBanner.BorderColor3 = WIN_DARK
+	statusBanner.Font = Enum.Font.GothamBold
+	statusBanner.TextSize = 11
+	statusBanner.TextColor3 = WIN_NAVY
+	statusBanner.TextTruncate = Enum.TextTruncate.AtEnd
+	statusBanner.Text = ClientState.shopStatusMessage
+	statusBanner.Parent = shopWin
+
 	local footerNote = Instance.new("TextLabel")
-	footerNote.Position = UDim2.new(0, 8, 1, -24)
-	footerNote.Size = UDim2.new(1, -16, 0, 18)
+	footerNote.Position = UDim2.new(0, 8, 1, -27)
+	footerNote.Size = UDim2.new(1, -116, 0, 20)
 	footerNote.BackgroundTransparency = 1
 	footerNote.Font = Enum.Font.Code
 	footerNote.TextSize = 11
 	footerNote.TextXAlignment = Enum.TextXAlignment.Left
 	footerNote.TextColor3 = Color3.fromHex("#333333")
 	footerNote.Text = if isZh
-		then "純外觀裝飾（零課金數值優勢）· 完成每日任務及榮譽獎章賺取額外人工 $"
-		else "100% Cosmetic (Zero Pay-to-Win) · Complete Daily Tasks & Badges for bonus Paycheck $!"
+		then "純外觀裝飾 · 按 [✕] / [關閉] / 空白背景 / [Q] 即可關閉選單"
+		else "100% Cosmetic · Click [✕], [CLOSE], outside backdrop, or [Q] to close"
 	footerNote.Parent = shopWin
+
+	local footerCloseBtn = Instance.new("TextButton")
+	footerCloseBtn.Name = "FooterCloseBtn"
+	footerCloseBtn.AnchorPoint = Vector2.new(1, 1)
+	footerCloseBtn.Position = UDim2.new(1, -6, 1, -5)
+	footerCloseBtn.Size = UDim2.fromOffset(96, 24)
+	footerCloseBtn.BackgroundColor3 = WIN_RED
+	footerCloseBtn.BorderSizePixel = 1
+	footerCloseBtn.BorderColor3 = WIN_DARK
+	footerCloseBtn.Font = Enum.Font.GothamBlack
+	footerCloseBtn.TextSize = 11
+	footerCloseBtn.TextColor3 = Color3.new(1, 1, 1)
+	footerCloseBtn.Text = if isZh then "✕ 關閉選單" else "✕ CLOSE"
+	footerCloseBtn.Parent = shopWin
+	bindButton(footerCloseBtn, closeAllShopMenus)
 
 	local function makeRowCard(
 		order: number,
@@ -375,14 +531,18 @@ function ShopHudController.init()
 		btnText: string,
 		btnColor: Color3,
 		btnTextColor: Color3,
+		isHighlightedRow: boolean,
 		onActivate: () -> ()
 	)
-		local row = Instance.new("Frame")
+		local row = Instance.new("TextButton")
+		row.Name = `Row_{order}`
 		row.LayoutOrder = order
 		row.Size = UDim2.new(1, 0, 0, 54)
-		row.BackgroundColor3 = Color3.fromHex("#F4F3EE")
+		row.BackgroundColor3 = if isHighlightedRow then Color3.fromHex("#E6F7EA") else Color3.fromHex("#F4F3EE")
 		row.BorderSizePixel = 1
-		row.BorderColor3 = Color3.fromHex("#B5B2A8")
+		row.BorderColor3 = if isHighlightedRow then WIN_GREEN else Color3.fromHex("#B5B2A8")
+		row.AutoButtonColor = true
+		row.Text = ""
 		row.Parent = listFrame
 
 		local swatch = Instance.new("Frame")
@@ -412,7 +572,6 @@ function ShopHudController.init()
 		descLbl.Font = Enum.Font.Gotham
 		descLbl.TextSize = 11
 		descLbl.TextColor3 = Color3.fromHex("#444444")
-		nameLbl.ZIndex = 2
 		descLbl.TextXAlignment = Enum.TextXAlignment.Left
 		descLbl.TextWrapped = true
 		descLbl.Text = descText
@@ -431,13 +590,51 @@ function ShopHudController.init()
 		actBtn.Text = btnText
 		actBtn.Parent = row
 
-		actBtn.Activated:Connect(onActivate)
+		-- Both clicking anywhere on the row card AND clicking the right action button trigger selection!
+		local rowDebounce = 0.0
+		local function handleSelect()
+			local now = os.clock()
+			if now - rowDebounce < 0.12 then
+				return
+			end
+			rowDebounce = now
+			onActivate()
+		end
+		bindButton(row, handleSelect)
+		bindButton(actBtn, handleSelect)
 	end
 
 	local function rebuildShopContents()
+		isZh = (ClientState.locale == "zh-HK")
 		local bucks = ClientState.shop.paycheckBucks
 		shopToggleBtn.Text = if isZh then `商店 ${bucks}` else `SHOP ${bucks}`
 		balanceBadge.Text = `${bucks}`
+		statusBanner.Text = `  {ClientState.shopStatusMessage}`
+
+		titleLbl.Text = if isZh
+			then "PAYCHECK.EXE — 福利部 · 任務獎章 · AI 主持"
+			else "PAYCHECK.EXE — SHOP, CHALLENGES, BADGES & HOST"
+		footerNote.Text = if isZh
+			then "純外觀裝飾 · 按 [✕] / [關閉] / 空白背景 / [Q] 即可關閉選單"
+			else "100% Cosmetic · Click [✕], [CLOSE], outside backdrop, or [Q] to close"
+		footerCloseBtn.Text = if isZh then "✕ 關閉選單" else "✕ CLOSE"
+		emoteTitle.Text = if isZh then "扮工動作選單" else "OFFICE EMOTES [G]"
+		emoteToggleBtn.Text = if isZh then "扮工動作 [G]" else "EMOTE [G]"
+		chaosQuickBtn.Text = if isZh then "混亂 · AI" else "CHAOS / AI"
+		startSoloBtn.Text = if isZh then "🏃 單人" else "🏃 SOLO"
+		startBotsBtn.Text = if isZh then "▶ 8人AI" else "▶ 8-BOTS"
+
+		for _, td in ipairs(tabDefs) do
+			local tb = tabButtons[td.id]
+			if tb then
+				tb.Text = if isZh then td.zh else td.en
+			end
+		end
+
+		local isErr = string.sub(ClientState.shopStatusMessage, 1, 3) == "✕"
+			or string.find(ClientState.shopStatusMessage, "Need ") ~= nil
+			or string.find(ClientState.shopStatusMessage, "還差") ~= nil
+		statusBanner.TextColor3 = if isErr then WIN_RED else WIN_NAVY
 
 		local readyCount = countReadyChallenges()
 		if readyCount > 0 then
@@ -472,7 +669,7 @@ function ShopHudController.init()
 		end
 
 		for _, child in ipairs(listFrame:GetChildren()) do
-			if child:IsA("Frame") then
+			if child:IsA("GuiButton") or child:IsA("Frame") then
 				child:Destroy()
 			end
 		end
@@ -485,6 +682,7 @@ function ShopHudController.init()
 					local equipped = isEquippedItem(item)
 					local owned = isOwnedItem(item)
 					local canAfford = bucks >= item.priceBucks
+					local itemLabel = if isZh then item.nameZh else item.nameEn
 
 					local btnText: string
 					local btnBg: Color3
@@ -505,20 +703,40 @@ function ShopHudController.init()
 					makeRowCard(
 						order,
 						item.previewHex,
-						if isZh then item.nameZh else item.nameEn,
+						itemLabel,
 						if isZh then item.descZh else item.descEn,
 						btnText,
 						btnBg,
 						WIN_DARK,
+						equipped,
 						function()
 							if equipped then
+								AudioLightingController.playUiSfx("uiClick")
+								Remotes.Reliable("ShopActionReq"):FireServer("PreviewItem", item.id)
+								setShopStatus(
+									if isZh
+										then `✓ 正在預覽已裝備物品：「{itemLabel}」！`
+										else `✓ Active & Previewing on your avatar: {itemLabel}!`,
+									false
+								)
 								return
 							end
 							if not owned and not canAfford then
 								AudioLightingController.playUiSfx("uiError")
+								local short = math.max(1, item.priceBucks - bucks)
+								setShopStatus(
+									if isZh
+										then `✕ 還差 ${short} 人工才可購買「{itemLabel}」— 跑一更收工即可賺取！`
+										else `✕ Need ${short} more Paycheck $ for {itemLabel} — finish a shift to earn more!`,
+									true
+								)
 								return
 							end
 							AudioLightingController.playUiSfx("objective")
+							setShopStatus(
+								if isZh then `處理中：「{itemLabel}」...` else `Applying {itemLabel}...`,
+								false
+							)
 							Remotes.Reliable("ShopActionReq"):FireServer("BuyOrEquip", item.id)
 						end
 					)
@@ -542,7 +760,8 @@ function ShopHudController.init()
 					local tagPrefix = if isWeekly
 						then (if isZh then "[每週] " else "[WEEKLY] ")
 						else (if isZh then "[每日] " else "[DAILY] ")
-					local title = `{tagPrefix}{if isZh then c.nameZh else c.nameEn} ({prog}/{c.target})`
+					local cLabel = if isZh then c.nameZh else c.nameEn
+					local title = `{tagPrefix}{cLabel} ({prog}/{c.target})`
 
 					local btnText = if claimed
 						then (if isZh then "已領取 ✓" else "CLAIMED ✓")
@@ -562,10 +781,27 @@ function ShopHudController.init()
 						btnText,
 						btnBg,
 						WIN_DARK,
+						ready,
 						function()
-							if not ready then
+							if claimed then
+								AudioLightingController.playUiSfx("uiClick")
+								setShopStatus(
+									if isZh then `✓ 已領取「{cLabel}」獎金！` else `✓ Already claimed "${cLabel}"!`,
+									false
+								)
 								return
 							end
+							if not ready then
+								AudioLightingController.playUiSfx("uiClick")
+								setShopStatus(
+									if isZh
+										then `任務進度 {prog}/{c.target}：完成收工競賽即可領取 +${c.rewardBucks}！`
+										else `Progress {prog}/{c.target}: Play shifts to unlock Claim +${c.rewardBucks}!`,
+									true
+								)
+								return
+							end
+							AudioLightingController.playUiSfx("objective")
 							Remotes.Reliable("ChallengeActionReq"):FireServer(actionName, c.id)
 						end
 					)
@@ -578,6 +814,8 @@ function ShopHudController.init()
 			local earnedMap = ClientState.challenges.earnedBadges
 			for idx, b in ipairs(ChallengesConfig.Badges) do
 				local unlocked = earnedMap[b.id] == true
+				local bLabel = if isZh then b.nameZh else b.nameEn
+				local bDesc = if isZh then b.descZh else b.descEn
 				local btnText = if unlocked
 					then (if isZh then "已解鎖 ✓" else "UNLOCKED ✓")
 					else (if isZh then `獎金 +${b.bonusBucks}` else `BONUS +${b.bonusBucks}`)
@@ -586,34 +824,57 @@ function ShopHudController.init()
 				makeRowCard(
 					idx,
 					if unlocked then b.previewHex else "#8A8F96",
-					if isZh then b.nameZh else b.nameEn,
-					if isZh then b.descZh else b.descEn,
+					bLabel,
+					bDesc,
 					btnText,
 					btnBg,
 					WIN_DARK,
-					function() end
+					unlocked,
+					function()
+						AudioLightingController.playUiSfx("uiClick")
+						if unlocked then
+							setShopStatus(
+								if isZh then `✓ 已獲得榮譽獎章：「{bLabel}」！` else `✓ Badge Earned: "${bLabel}"!`,
+								false
+							)
+						else
+							setShopStatus(
+								if isZh
+									then `獎章條件：{bDesc}（自動頒發 +${b.bonusBucks}）`
+									else `To Unlock "${bLabel}": {bDesc} (Auto-awards +${b.bonusBucks})`,
+								true
+							)
+						end
+					end
 				)
 			end
 		elseif activeTab == "passes" then
 			local isStudioTest = RunService:IsStudio() and ShopConfig.AllowStudioFreePassTest
 			for idx, gp in ipairs(ShopConfig.Gamepasses) do
 				local owned = ClientState.shop.ownedPasses[gp.id] == true
+				local gpLabel = if isZh then gp.nameZh else gp.nameEn
 				local btnText = if owned
 					then (if isZh then "已擁有 ✓" else "OWNED ✓")
-					elseif (isStudioTest and gp.gamePassId == 0) then (if isZh then "Studio 測試" else "TEST FREE")
+					elseif (isStudioTest and gp.gamePassId == 0) then (if isZh then "免費測試解鎖" else "TEST FREE")
 					else (if isZh then "解鎖通行證" else "GET PASS")
 				local btnBg = if owned then WIN_READY else WIN_GOLD
 
 				makeRowCard(
 					idx,
 					gp.previewHex,
-					if isZh then gp.nameZh else gp.nameEn,
+					gpLabel,
 					if isZh then gp.descZh else gp.descEn,
 					btnText,
 					btnBg,
 					WIN_DARK,
+					owned,
 					function()
 						if owned then
+							AudioLightingController.playUiSfx("uiClick")
+							setShopStatus(
+								if isZh then `✓ 通行證已啟用：「{gpLabel}」！` else `✓ Pass already active: {gpLabel}!`,
+								false
+							)
 							return
 						end
 						AudioLightingController.playUiSfx("objective")
@@ -644,10 +905,14 @@ function ShopHudController.init()
 				botBtnText,
 				botBtnBg,
 				WIN_DARK,
+				botsOn,
 				function()
 					if not canBots then
 						activeTab = "passes"
-						rebuildShopContents()
+						setShopStatus(
+							if isZh then "請先解鎖「混亂模式主持證」！" else "Unlock Chaos Mutator Host Pass in [VIP] first!",
+							false
+						)
 						return
 					end
 					AudioLightingController.playUiSfx("objective")
@@ -677,10 +942,10 @@ function ShopHudController.init()
 
 					local descEn = if canHost
 						then "Override next shift's mutator for the whole office!"
-						else "Free for Private Server Owners, or unlock Chaos Mutator Host Pass!"
+						else "Free for Private Server Owners, or unlock Chaos Mutator Host Pass in [VIP]!"
 					local descZh = if canHost
 						then "指定下一場全辦公室一齊玩呢個混亂模式！"
-						else "私人伺服器房主免費使用，或解鎖「混亂模式主持證」！"
+						else "私人伺服器房主免費使用，或於[通行證]解鎖「混亂模式主持證」！"
 
 					makeRowCard(
 						idx + 1,
@@ -690,10 +955,16 @@ function ShopHudController.init()
 						btnText,
 						btnBg,
 						WIN_DARK,
+						isQueued,
 						function()
 							if not canHost then
 								activeTab = "passes"
-								rebuildShopContents()
+								setShopStatus(
+									if isZh
+										then "請於 [通行證] 免費測試解鎖「混亂模式主持證」！"
+										else "Unlock Chaos Mutator Host Pass in [VIP] (Free 1-Click Test in Studio)!",
+									false
+								)
 								return
 							end
 							local nextTarget = if isQueued then "clear" else mutId
@@ -708,65 +979,128 @@ function ShopHudController.init()
 
 	rebuildListFn = rebuildShopContents
 
-	-- Launcher Button Wiring
-	shopToggleBtn.Activated:Connect(function()
+	-- 1-Click Shift Starter & Launcher Button Wiring
+	bindButton(startShiftBtn, function()
+		ClientState.shopWindowOpen = false
+		emoteMenuOpen = false
+		AudioLightingController.playUiSfx("start")
+		Remotes.Reliable("MatchControlReq"):FireServer("StartNow")
+	end)
+
+	bindButton(startSoloBtn, function()
+		ClientState.shopWindowOpen = false
+		emoteMenuOpen = false
+		AudioLightingController.playUiSfx("start")
+		Remotes.Reliable("MatchControlReq"):FireServer("StartSolo")
+	end)
+
+	bindButton(startBotsBtn, function()
+		ClientState.shopWindowOpen = false
+		emoteMenuOpen = false
+		AudioLightingController.playUiSfx("start")
+		Remotes.Reliable("MatchControlReq"):FireServer("StartWithBots")
+	end)
+
+	bindButton(shopToggleBtn, function()
 		if ClientState.shopWindowOpen and (activeTab ~= "tasks" and activeTab ~= "chaos") then
 			ClientState.shopWindowOpen = false
+			AudioLightingController.playUiSfx("uiClick")
 		else
 			if activeTab == "tasks" or activeTab == "chaos" then
 				activeTab = "ties"
 			end
 			ClientState.shopWindowOpen = true
 			emoteMenuOpen = false
+			AudioLightingController.playUiSfx("uiClick")
 			rebuildShopContents()
 		end
 	end)
 
-	tasksQuickBtn.Activated:Connect(function()
+	bindButton(tasksQuickBtn, function()
 		if ClientState.shopWindowOpen and activeTab == "tasks" then
 			ClientState.shopWindowOpen = false
+			AudioLightingController.playUiSfx("uiClick")
 		else
 			activeTab = "tasks"
 			ClientState.shopWindowOpen = true
 			emoteMenuOpen = false
+			AudioLightingController.playUiSfx("uiClick")
 			rebuildShopContents()
 		end
 	end)
 
-	emoteToggleBtn.Activated:Connect(function()
+	bindButton(emoteToggleBtn, function()
 		emoteMenuOpen = not emoteMenuOpen
 		if emoteMenuOpen then
+			ClientState.shopWindowOpen = false
 			rebuildShopContents()
 		end
+		AudioLightingController.playUiSfx("uiClick")
 	end)
 
-	chaosQuickBtn.Activated:Connect(function()
+	bindButton(chaosQuickBtn, function()
 		if ClientState.shopWindowOpen and activeTab == "chaos" then
 			ClientState.shopWindowOpen = false
+			AudioLightingController.playUiSfx("uiClick")
 		else
 			activeTab = "chaos"
 			ClientState.shopWindowOpen = true
 			emoteMenuOpen = false
+			AudioLightingController.playUiSfx("uiClick")
 			rebuildShopContents()
 		end
 	end)
 
-	-- Keyboard [G] / Gamepad DPadUp Quick Office Emote Shortcut
-	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed or UserInputService:GetFocusedTextBox() then
+	-- Intentional Break Room `PaycheckShopKiosk` ProximityPrompt Trigger (replaces forced RenderStepped auto-popup!)
+	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
+		if who ~= LocalPlayer then
 			return
 		end
-		if input.KeyCode == Enum.KeyCode.G or input.KeyCode == Enum.KeyCode.DPadUp then
+		if prompt.Name == "ShopKioskPrompt" and canUseLobbySocialTools() then
+			ClientState.shopWindowOpen = not ClientState.shopWindowOpen
+			emoteMenuOpen = false
+			AudioLightingController.playUiSfx("uiClick")
+			if ClientState.shopWindowOpen then
+				rebuildShopContents()
+			end
+		end
+	end)
+
+	-- Keyboard [Q] / [Backspace] / Gamepad [B] Menu Close + [G] / DPadUp Quick Emote Shortcut
+	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		if UserInputService:GetFocusedTextBox() then
+			return
+		end
+		local kc = input.KeyCode
+		if kc == Enum.KeyCode.Backspace or kc == Enum.KeyCode.Q or kc == Enum.KeyCode.ButtonB then
+			if ClientState.howToOpen then
+				ClientState.howToOpen = false
+				AudioLightingController.playUiSfx("uiClick")
+				return
+			elseif ClientState.shopWindowOpen or emoteMenuOpen then
+				closeAllShopMenus()
+				return
+			elseif ClientState.phase == "Podium" and not ClientState.podiumDismissed then
+				ClientState.podiumDismissed = true
+				AudioLightingController.playUiSfx("uiClick")
+				return
+			end
+		end
+		if gameProcessed then
+			return
+		end
+		if kc == Enum.KeyCode.G or kc == Enum.KeyCode.DPadUp then
 			ShopHudController.triggerQuickEmote(selectedEmoteId)
 		end
 	end)
 
-	-- Live Frame Visibility, Portrait Scaling & Physical Break Room `PaycheckShopKiosk` Proximity Trigger
+	-- Live Frame Visibility, Solo Shopping Timer Pause & Portrait Scaling (no forced proximity re-open!)
+	local lastSentShoppingOpen = false
 	RunService.RenderStepped:Connect(function()
 		local cam = workspace.CurrentCamera
 		if cam then
 			local vw = cam.ViewportSize.X
-			winScale.Scale = if vw < 530 then math.clamp((vw - 16) / 508, 0.68, 1.0) else 1.0
+			winScale.Scale = if vw < 540 then math.clamp((vw - 16) / 516, 0.66, 1.0) else 1.0
 		end
 
 		local allowSocial = canUseLobbySocialTools()
@@ -775,24 +1109,32 @@ function ShopHudController.init()
 		if not allowSocial then
 			ClientState.shopWindowOpen = false
 			emoteMenuOpen = false
-			wasNearKiosk = false
-		else
-			local char = LocalPlayer.Character
-			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
-			if hrp and hrp:IsA("BasePart") then
-				local distToKiosk = math.hypot(hrp.Position.X - 18.5, hrp.Position.Z - (-24.0))
-				if distToKiosk < 6.8 and not wasNearKiosk then
-					wasNearKiosk = true
-					ClientState.shopWindowOpen = true
-					rebuildShopContents()
-				elseif distToKiosk > 9.2 and wasNearKiosk then
-					wasNearKiosk = false
-				end
-			end
 		end
 
-		shopWin.Visible = allowSocial and ClientState.shopWindowOpen
-		emoteDropdown.Visible = allowSocial and emoteMenuOpen
+		local showShop = allowSocial and ClientState.shopWindowOpen
+		local showEmote = allowSocial and emoteMenuOpen
+		shopWin.Visible = showShop
+		emoteDropdown.Visible = showEmote
+		modalBackdrop.Visible = showShop or showEmote
+
+		if showShop ~= lastSentShoppingOpen then
+			lastSentShoppingOpen = showShop
+			Remotes.Reliable("MatchControlReq"):FireServer("SetShopping", if showShop then "open" else "closed")
+		end
+
+		local inPreShift = (ClientState.phase == "Intermission" or ClientState.phase == "Voting" or ClientState.phase == "Podium")
+		local canBots = ClientState.shop.canManageBots
+		local curZh = (ClientState.locale == "zh-HK")
+		startShiftBtn.Visible = inPreShift
+		startSoloBtn.Visible = inPreShift and canBots
+		startBotsBtn.Visible = inPreShift and canBots
+		if canBots then
+			startShiftBtn.Size = UDim2.fromOffset(82, 28)
+			startShiftBtn.Text = if curZh then "▶ 開波" else "▶ START"
+		else
+			startShiftBtn.Size = UDim2.fromOffset(236, 28)
+			startShiftBtn.Text = if curZh then "▶ 立即開波" else "▶ START SHIFT"
+		end
 
 		local activeHost = (ClientState.shop.queuedMutatorId ~= nil) or ClientState.shop.botFillEnabled
 		chaosQuickBtn.BackgroundColor3 = if activeHost then WIN_READY else Color3.fromHex("#FFD6D6")

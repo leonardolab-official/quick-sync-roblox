@@ -15,9 +15,11 @@ local LevelsConfig = require(Shared.Config.LevelsConfig)
 local Localization = require(Shared.Core.Localization)
 local MapSolids = require(Shared.Core.MapSolids)
 local OfficeLayoutConfig = require(Shared.Config.OfficeLayoutConfig)
+local PropsConfig = require(Shared.Config.PropsConfig)
 local Remotes = require(Shared.Core.Remotes)
 local VisionMath = require(Shared.Core.VisionMath)
 
+local AvatarDressService = require(script.Parent.AvatarDressService)
 local DataService = require(script.Parent.DataService)
 local NavGrid = require(script.Parent.NavGrid)
 
@@ -141,6 +143,7 @@ function ObjectiveService.clearRacers()
 	for _, r in pairs(activeRacers) do
 		local char = ObjectiveService.getRacerCharacter(r)
 		if char then
+			AvatarDressService.setHeldThrowableVisual(char, nil, nil)
 			local hl = char:FindFirstChild("QS_LeaderBounty")
 			if hl then
 				hl:Destroy()
@@ -407,6 +410,13 @@ function ObjectiveService.setupShiftRacers(
 end
 
 function ObjectiveService.syncAssignmentToClient(racer: RacerEntry)
+	local char = ObjectiveService.getRacerCharacter(racer)
+	if char then
+		local pNode = if racer.heldItemId then PropsConfig.PickupById[racer.heldItemId] else nil
+		local skinHex = if racer.player then DataService.getEquippedThrowableSkinHex(racer.player) else nil
+		AvatarDressService.setHeldThrowableVisual(char, if pNode then pNode.itemType else nil, skinHex)
+	end
+
 	if not racer.player then
 		return
 	end
@@ -419,6 +429,14 @@ function ObjectiveService.syncAssignmentToClient(racer: RacerEntry)
 		heldItemId = racer.heldItemId,
 		ftueGuided = DataService.isFtueGuided(racer.player),
 	})
+end
+
+function ObjectiveService.syncAllAssignments()
+	for _, r in pairs(activeRacers) do
+		if r.player then
+			ObjectiveService.syncAssignmentToClient(r)
+		end
+	end
 end
 
 function ObjectiveService.tryCompleteObjective(racer: RacerEntry): boolean
@@ -443,6 +461,18 @@ function ObjectiveService.tryCompleteObjective(racer: RacerEntry): boolean
 	return true
 end
 
+function ObjectiveService.getRaceCounts(): (number, number)
+	local escapedCount = 0
+	local totalCount = 0
+	for _, r in pairs(activeRacers) do
+		totalCount += 1
+		if r.escaped then
+			escapedCount += 1
+		end
+	end
+	return escapedCount, totalCount
+end
+
 function ObjectiveService.setCrouchByUserId(userId: number, wantCrouch: boolean)
 	local racer = activeRacers[userId]
 	if not racer or racer.escaped then
@@ -465,7 +495,24 @@ function ObjectiveService.setCrouchByUserId(userId: number, wantCrouch: boolean)
 end
 
 function ObjectiveService.setCrouch(player: Player, wantCrouch: boolean)
-	ObjectiveService.setCrouchByUserId(player.UserId, wantCrouch)
+	local racer = activeRacers[player.UserId]
+	if racer and not racer.escaped then
+		ObjectiveService.setCrouchByUserId(player.UserId, wantCrouch)
+		return
+	end
+	-- Break Room Lobby / Practice Corner real crouch speed & posture sync!
+	local char = player.Character
+	if not char then
+		return
+	end
+	local crouched = (wantCrouch == true)
+	char:SetAttribute("QS_LobbyCrouch", crouched)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.WalkSpeed = if crouched then GameConfig.CrouchSpeed else GameConfig.WalkSpeed
+		hum.HipHeight = if crouched then math.max(0.65, 2.0 + GameConfig.CrouchHipHeightOffset) else 2.0
+	end
+	Remotes.Reliable("PlayerStatusSync"):FireAllClients(player.UserId, "Crouch", 0, crouched)
 end
 
 local function updateLeaderBountyGlow()
@@ -663,6 +710,8 @@ function ObjectiveService.stepRacers(dt: number, matchClockSec: number)
 						or pos.X > GameConfig.FloorWidth - 0.2
 						or pos.Z < -0.5
 						or pos.Z > GameConfig.FloorHeight - 0.2
+						or pos.Y < -2.0
+						or pos.Y > 18.0
 
 					if auditDist > maxAllowed or outOfBounds then
 						r.antiCheatStrikes += 1
@@ -695,21 +744,21 @@ function ObjectiveService.stepRacers(dt: number, matchClockSec: number)
 					-- Bounce gently back inside Lobby and remind player of their task
 					ObjectiveService.teleportRacer(r, r.x, 3.0, ez.maxZ + 2.2, 0)
 					if r.player then
-						local loc = Localization.getTable("en")
-						Remotes.Reliable("PlayerStatusSync"):FireClient(
-							r.player,
-							r.userId,
-							"NeedTaskToast",
-							0,
-							Localization.format(loc.toasts.needTask, r.assignedStation.promptEn)
-						)
+						local locEn = Localization.getTable("en")
+						local locZh = Localization.getTable("zh-HK")
+						Remotes.Reliable("PlayerStatusSync"):FireClient(r.player, r.userId, "NeedTaskToast", 0, {
+							en = Localization.format(locEn.toasts.needTask, r.assignedStation.promptEn),
+							zh = Localization.format(locZh.toasts.needTask, r.assignedStation.promptZh),
+						})
 					end
 				else
 					r.escaped = true
+					r.heldItemId = nil
 					escapeOrderCount += 1
 					r.escapeRank = escapeOrderCount
 					r.escapeTimeSec = matchClockSec
 					ObjectiveService.recomputeMobility(r)
+					ObjectiveService.syncAssignmentToClient(r)
 
 					-- Move escaped runner right through the glass doors into the Break Room Lobby!
 					ObjectiveService.teleportRacer(

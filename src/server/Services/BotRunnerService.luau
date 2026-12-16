@@ -109,6 +109,8 @@ local botFolder: Folder? = nil
 local agentsByUserId: { [number]: BotAgent } = {}
 
 local botFillEnabled = false
+local soloAutoBotsEnabled = true
+local soloAutoBotTotal = 6
 local targetTotalRacers = 8
 local soakModeActive = false
 local fastIntermissionEnabled = false
@@ -335,7 +337,10 @@ end
 -- =========================================================================
 
 function BotRunnerService.isBotFillEnabled(): boolean
-	return botFillEnabled
+	if botFillEnabled then
+		return true
+	end
+	return soloAutoBotsEnabled and #Players:GetPlayers() <= 1
 end
 
 function BotRunnerService.isSoakModeActive(): boolean
@@ -347,14 +352,21 @@ function BotRunnerService.isFastIntermission(): boolean
 end
 
 function BotRunnerService.getDesiredBotCount(humanCount: number): number
-	if not botFillEnabled and not soakModeActive then
+	if humanCount == 0 and not soakModeActive then
 		return 0
 	end
-	return math.clamp(targetTotalRacers - humanCount, 0, GameConfig.MaxActiveRacers)
+	if soakModeActive or botFillEnabled then
+		return math.clamp(targetTotalRacers - humanCount, 0, GameConfig.MaxActiveRacers)
+	end
+	if soloAutoBotsEnabled and humanCount == 1 then
+		return math.clamp(soloAutoBotTotal - 1, 0, GameConfig.MaxActiveRacers - 1)
+	end
+	return 0
 end
 
 function BotRunnerService.setBotFillEnabled(enabled: boolean, desiredTotal: number?)
 	botFillEnabled = enabled
+	soloAutoBotsEnabled = enabled
 	if desiredTotal then
 		targetTotalRacers = math.clamp(desiredTotal, 2, GameConfig.MaxActiveRacers)
 	end

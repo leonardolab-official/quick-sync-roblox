@@ -11,7 +11,7 @@
 	  you can drop in Creator Store or Group-uploaded studio recordings without touching code!
 ]]
 
-export type AudioBus = "SFX" | "Foley" | "Ambience" | "UI"
+export type AudioBus = "SFX" | "Foley" | "Ambience" | "UI" | "Music"
 
 export type EqProfile = {
 	lowGain: number, -- -80 .. +10 dB
@@ -485,15 +485,36 @@ local CUES: { [string]: AudioCueSpec } = {
 	officeRoomTone = {
 		id = "officeRoomTone",
 		rbxassetid = "", -- Optional looping 90s HVAC / fluorescent room-tone rbxassetid://
-		builtinId = "",
+		builtinId = "rbxasset://sounds/bass.wav",
 		bus = "Ambience",
-		volume = 0.16,
-		pitch = 1.00,
+		volume = 0.08,
+		pitch = 0.44,
 		pitchJitter = 0.0,
 		looped = true,
 		rollOffMin = 20,
 		rollOffMax = 160,
+		eq = { lowGain = 4, midGain = -10, highGain = -32 },
 	},
+	sneakGrooveNote = {
+		id = "sneakGrooveNote",
+		rbxassetid = "",
+		builtinId = "rbxasset://sounds/bass.wav",
+		bus = "Music",
+		volume = 0.17,
+		pitch = 1.00,
+		pitchJitter = 0.0,
+		looped = false,
+		rollOffMin = 10,
+		rollOffMax = 60,
+		eq = { lowGain = 5, midGain = 1, highGain = -16 },
+	},
+}
+
+-- Optional full-track Creator Store / Group music overrides (plays automatically when non-empty; otherwise uses procedural bassline groove!)
+local MUSIC_TRACKS = {
+	lobbyElevatorJazz = "", -- e.g. "rbxassetid://..."
+	raceSneakGroove = "", -- e.g. "rbxassetid://..."
+	lastElevatorPanic = "", -- e.g. "rbxassetid://..."
 }
 
 local AudioConfig = {
@@ -503,6 +524,7 @@ local AudioConfig = {
 	BlackoutReverb = Enum.ReverbType.Hallway,
 	SpatialEmitterPoolSize = 24,
 	Cues = CUES,
+	MusicTracks = MUSIC_TRACKS,
 }
 
 function AudioConfig.resolveAssetId(spec: AudioCueSpec): string
