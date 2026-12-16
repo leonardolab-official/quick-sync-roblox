@@ -182,7 +182,8 @@ function SabotageService.creditSabotage(
 	actorName: string,
 	victimUserId: number?,
 	victimName: string?,
-	feedMessage: string
+	feedMessage: string,
+	feedMessageZh: string?
 )
 	local bucks = 0
 	local actorRacer = ObjectiveService.getRacerByUserId(actorUserId)
@@ -201,6 +202,7 @@ function SabotageService.creditSabotage(
 
 	Remotes.Reliable("SabotageFeed"):FireAllClients({
 		message = feedMessage,
+		messageZh = feedMessageZh,
 		actorUserId = actorUserId,
 		actorName = actorName,
 		victimUserId = victimUserId,
@@ -228,9 +230,11 @@ function SabotageService.checkBlindsidedCredit(spottedRacer: ObjectiveService.Ra
 		if sabRacer and sabRacer.player then
 			emitPlayerStat(sabRacer.player, "blindsided_rivals", 1)
 		end
-		local loc = Localization.getTable("en")
-		local msg = Localization.format(loc.sabotage.blindsided, sab.displayName, spottedRacer.displayName)
-		SabotageService.creditSabotage(sab.userId, sab.displayName, spottedRacer.userId, spottedRacer.displayName, msg)
+		local locEn = Localization.getTable("en")
+		local locZh = Localization.getTable("zh-HK")
+		local msgEn = Localization.format(locEn.sabotage.blindsided, sab.displayName, spottedRacer.displayName)
+		local msgZh = Localization.format(locZh.sabotage.blindsided, sab.displayName, spottedRacer.displayName)
+		SabotageService.creditSabotage(sab.userId, sab.displayName, spottedRacer.userId, spottedRacer.displayName, msgEn, msgZh)
 	end
 end
 
@@ -389,17 +393,29 @@ function SabotageService.tryInteractByRacer(racer: ObjectiveService.RacerEntry, 
 		return
 	end
 
-	-- 2. Pick Up Portable Throwable
-	if kind == "pickup" then
+	-- 1b. Silent Drop Held Throwable ([Q] / Drop Button)
+	if kind == "drop" then
 		if racer.heldItemId ~= nil then
-			return
+			SabotageService.returnDroppedItem(racer.heldItemId)
+			racer.heldItemId = nil
+			ObjectiveService.syncAssignmentToClient(racer)
+			SabotageService.syncWorldProps()
 		end
+		return
+	end
+
+	-- 2. Pick Up or Swap Portable Throwable
+	if kind == "pickup" then
 		local node = PropsConfig.PickupById[targetId]
-		if not node or not pickupAvailable[node.id] then
+		if not node or not pickupAvailable[node.id] or racer.heldItemId == node.id then
 			return
 		end
 		if math.hypot(racer.x - node.x, racer.z - node.z) > node.interactRadius + 3.0 then
 			return
+		end
+
+		if racer.heldItemId ~= nil then
+			SabotageService.returnDroppedItem(racer.heldItemId)
 		end
 
 		pickupAvailable[node.id] = false
@@ -423,6 +439,7 @@ function SabotageService.tryInteractByRacer(racer: ObjectiveService.RacerEntry, 
 			return
 		end
 		local loc = Localization.getTable("en")
+		local locZh = Localization.getTable("zh-HK")
 
 		-- Weaponized Boss Blinds (Close to hide OR Sabotage Re-Open after 2.5s lock!)
 		if prop.kind == "blinds" then
@@ -447,6 +464,7 @@ function SabotageService.tryInteractByRacer(racer: ObjectiveService.RacerEntry, 
 				Remotes.Unreliable("SoundRipple"):FireAllClients(prop.x, prop.z, 14.0, "#FF5A4A", "blinds")
 				Remotes.Reliable("SabotageFeed"):FireAllClients({
 					message = Localization.format(loc.toasts.blindsOpened, racer.displayName),
+					messageZh = Localization.format(locZh.toasts.blindsOpened, racer.displayName),
 					actorUserId = racer.userId,
 					actorName = racer.displayName,
 					bucksAwarded = 0,
@@ -686,8 +704,10 @@ local function resolveProjectileImpact(proj: ActiveProjectile)
 				ObjectiveService.recomputeMobility(victim)
 				Remotes.Reliable("PlayerStatusSync"):FireAllClients(victim.userId, "Stunned", GameConfig.MugStumbleSec, "cup")
 
+				local locZh = Localization.getTable("zh-HK")
 				local msg = Localization.format(loc.sabotage.mugHit, proj.throwerName, victim.displayName)
-				SabotageService.creditSabotage(proj.throwerUserId, proj.throwerName, victim.userId, victim.displayName, msg)
+				local msgZh = Localization.format(locZh.sabotage.mugHit, proj.throwerName, victim.displayName)
+				SabotageService.creditSabotage(proj.throwerUserId, proj.throwerName, victim.userId, victim.displayName, msg, msgZh)
 			elseif spec.itemType == "can" then
 				-- Soda Can: 0.4s Flinch + 3.5s Sticky Shoes Slow (65% speed)
 				victim.stunLeft = math.max(victim.stunLeft, GameConfig.CanFlinchSec)
@@ -700,8 +720,10 @@ local function resolveProjectileImpact(proj: ActiveProjectile)
 					"can"
 				)
 
+				local locZh = Localization.getTable("zh-HK")
 				local msg = Localization.format(loc.sabotage.canHit, proj.throwerName, victim.displayName)
-				SabotageService.creditSabotage(proj.throwerUserId, proj.throwerName, victim.userId, victim.displayName, msg)
+				local msgZh = Localization.format(locZh.sabotage.canHit, proj.throwerName, victim.displayName)
+				SabotageService.creditSabotage(proj.throwerUserId, proj.throwerName, victim.userId, victim.displayName, msg, msgZh)
 			else
 				-- Stapler: 1.1s Head-Bonk Stun
 				victim.stunLeft = math.max(victim.stunLeft, GameConfig.StaplerStunSec)
@@ -713,8 +735,10 @@ local function resolveProjectileImpact(proj: ActiveProjectile)
 					"stapler"
 				)
 
+				local locZh = Localization.getTable("zh-HK")
 				local msg = Localization.format(loc.sabotage.staplerHit, proj.throwerName, victim.displayName)
-				SabotageService.creditSabotage(proj.throwerUserId, proj.throwerName, victim.userId, victim.displayName, msg)
+				local msgZh = Localization.format(locZh.sabotage.staplerHit, proj.throwerName, victim.displayName)
+				SabotageService.creditSabotage(proj.throwerUserId, proj.throwerName, victim.userId, victim.displayName, msg, msgZh)
 			end
 		end
 	end
@@ -830,8 +854,10 @@ function SabotageService.step(dt: number)
 			Remotes.Reliable("PlayerStatusSync"):FireAllClients(r.userId, "PuddleSlip", GameConfig.PuddleSlipStunSec, nil)
 
 			if hazardOwnerId and hazardOwnerName and hazardOwnerId ~= r.userId then
+				local locZh = Localization.getTable("zh-HK")
 				local msg = Localization.format(loc.sabotage.puddleSlip, r.displayName, hazardOwnerName)
-				SabotageService.creditSabotage(hazardOwnerId, hazardOwnerName, r.userId, r.displayName, msg)
+				local msgZh = Localization.format(locZh.sabotage.puddleSlip, r.displayName, hazardOwnerName)
+				SabotageService.creditSabotage(hazardOwnerId, hazardOwnerName, r.userId, r.displayName, msg, msgZh)
 			end
 		end
 	end

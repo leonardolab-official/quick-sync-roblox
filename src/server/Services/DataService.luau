@@ -41,6 +41,7 @@ export type PlayerProfile = {
 	matchesPlayed: number,
 	wins: number,
 	onboardingStep: number,
+	lastFirstEscapeDayBucket: number,
 	bestTimes: { [string]: number }, -- dayId -> fastest seconds
 	ownedItems: { [string]: boolean },
 	equipped: EquippedCosmetics,
@@ -51,6 +52,7 @@ export type PlayerProfile = {
 
 local PROFILE_STORE_NAME = "QuickSync_Profiles_v3"
 local RECORD_BOARD_PREFIX = "QuickSync_FastestTenths_"
+local DAILY_FIRST_ESCAPE_BONUS = 150
 
 local DataService = {}
 local profiles: { [number]: PlayerProfile } = {}
@@ -73,6 +75,7 @@ local function makeDefaultProfile(): PlayerProfile
 		matchesPlayed = 0,
 		wins = 0,
 		onboardingStep = 0,
+		lastFirstEscapeDayBucket = 0,
 		bestTimes = {},
 		ownedItems = makeDefaultOwned(),
 		equipped = {
@@ -143,6 +146,7 @@ function DataService.loadProfile(player: Player): PlayerProfile
 			data.matchesPlayed = tonumber(loaded.matchesPlayed) or 0
 			data.wins = tonumber(loaded.wins) or 0
 			data.onboardingStep = tonumber(loaded.onboardingStep) or 0
+			data.lastFirstEscapeDayBucket = tonumber(loaded.lastFirstEscapeDayBucket) or 0
 			if loadedSchema < 5 and data.matchesPlayed == 0 and data.paycheckBucks < 450 then
 				data.paycheckBucks = 450
 			end
@@ -300,6 +304,16 @@ function DataService.awardPaycheck(player: Player, rawAmount: number, transactio
 		sku or "StandardShift"
 	)
 	return finalAmount
+end
+
+function DataService.tryClaimDailyFirstEscapeBonus(player: Player): number
+	local prof = DataService.getProfile(player)
+	local today = ChallengesConfig.getDayBucket()
+	if prof.lastFirstEscapeDayBucket == today then
+		return 0
+	end
+	prof.lastFirstEscapeDayBucket = today
+	return DataService.awardPaycheck(player, DAILY_FIRST_ESCAPE_BONUS, "DailyFirstEscape", `day_{today}`)
 end
 
 function DataService.trySpendPaycheck(player: Player, cost: number, itemSku: string): boolean

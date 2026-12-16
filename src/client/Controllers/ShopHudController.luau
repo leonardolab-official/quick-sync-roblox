@@ -198,40 +198,51 @@ function ShopHudController.init()
 	modalBackdrop.Parent = shopGui
 	bindButton(modalBackdrop, closeAllShopMenus)
 
-	-- 1. Compact 2x3 Top-Left Break Room Launcher Grid (Shift Start + Shop + Tasks + Emotes + Chaos)
+	-- 1. Compact Top-Left Break Room Launcher Grid (Shift Start / Solo / 8-Bots + Shop + Tasks + Emotes + Chaos)
 	local launcherBar = Instance.new("Frame")
 	launcherBar.Name = "LobbyShopLauncher"
 	launcherBar.Position = UDim2.fromOffset(10, 8)
-	launcherBar.Size = UDim2.fromOffset(224, 96)
+	launcherBar.Size = UDim2.fromOffset(236, 96)
 	launcherBar.BackgroundTransparency = 1
 	launcherBar.ZIndex = 6
 	launcherBar.Parent = shopGui
 
 	local startShiftBtn = Instance.new("TextButton")
 	startShiftBtn.Name = "StartShiftBtn"
-	startShiftBtn.Size = UDim2.fromOffset(122, 28)
+	startShiftBtn.Size = UDim2.fromOffset(82, 28)
 	styleWin95Box(startShiftBtn, WIN_READY, 2)
 	startShiftBtn.Font = Enum.Font.GothamBlack
-	startShiftBtn.TextSize = 11
+	startShiftBtn.TextSize = 10
 	startShiftBtn.TextColor3 = WIN_DARK
-	startShiftBtn.Text = if isZh then "▶ 立即開波" else "▶ START SHIFT"
+	startShiftBtn.Text = if isZh then "▶ 開波" else "▶ START"
 	startShiftBtn.Parent = launcherBar
+
+	local startSoloBtn = Instance.new("TextButton")
+	startSoloBtn.Name = "StartSoloBtn"
+	startSoloBtn.Position = UDim2.fromOffset(86, 0)
+	startSoloBtn.Size = UDim2.fromOffset(71, 28)
+	styleWin95Box(startSoloBtn, WIN_NOTE, 2)
+	startSoloBtn.Font = Enum.Font.GothamBlack
+	startSoloBtn.TextSize = 10
+	startSoloBtn.TextColor3 = WIN_DARK
+	startSoloBtn.Text = if isZh then "🏃 單人" else "🏃 SOLO"
+	startSoloBtn.Parent = launcherBar
 
 	local startBotsBtn = Instance.new("TextButton")
 	startBotsBtn.Name = "StartBotsBtn"
-	startBotsBtn.Position = UDim2.fromOffset(128, 0)
-	startBotsBtn.Size = UDim2.fromOffset(96, 28)
+	startBotsBtn.Position = UDim2.fromOffset(161, 0)
+	startBotsBtn.Size = UDim2.fromOffset(75, 28)
 	styleWin95Box(startBotsBtn, Color3.fromHex("#D0EBFF"), 2)
 	startBotsBtn.Font = Enum.Font.GothamBlack
 	startBotsBtn.TextSize = 10
 	startBotsBtn.TextColor3 = WIN_DARK
-	startBotsBtn.Text = if isZh then "▶ 8人AI賽" else "▶ 8-BOT RACE"
+	startBotsBtn.Text = if isZh then "▶ 8人AI" else "▶ 8-BOTS"
 	startBotsBtn.Parent = launcherBar
 
 	local shopToggleBtn = Instance.new("TextButton")
 	shopToggleBtn.Name = "OpenShopBtn"
 	shopToggleBtn.Position = UDim2.fromOffset(0, 33)
-	shopToggleBtn.Size = UDim2.fromOffset(122, 28)
+	shopToggleBtn.Size = UDim2.fromOffset(128, 28)
 	styleWin95Box(shopToggleBtn, WIN_GOLD, 2)
 	shopToggleBtn.Font = Enum.Font.GothamBlack
 	shopToggleBtn.TextSize = 11
@@ -241,8 +252,8 @@ function ShopHudController.init()
 
 	local tasksQuickBtn = Instance.new("TextButton")
 	tasksQuickBtn.Name = "TasksBtn"
-	tasksQuickBtn.Position = UDim2.fromOffset(128, 33)
-	tasksQuickBtn.Size = UDim2.fromOffset(96, 28)
+	tasksQuickBtn.Position = UDim2.fromOffset(134, 33)
+	tasksQuickBtn.Size = UDim2.fromOffset(102, 28)
 	styleWin95Box(tasksQuickBtn, WIN_NOTE, 2)
 	tasksQuickBtn.Font = Enum.Font.GothamBlack
 	tasksQuickBtn.TextSize = 11
@@ -253,7 +264,7 @@ function ShopHudController.init()
 	local emoteToggleBtn = Instance.new("TextButton")
 	emoteToggleBtn.Name = "EmoteMenuBtn"
 	emoteToggleBtn.Position = UDim2.fromOffset(0, 66)
-	emoteToggleBtn.Size = UDim2.fromOffset(122, 28)
+	emoteToggleBtn.Size = UDim2.fromOffset(128, 28)
 	styleWin95Box(emoteToggleBtn, WIN_FACE, 2)
 	emoteToggleBtn.Font = Enum.Font.GothamBlack
 	emoteToggleBtn.TextSize = 11
@@ -263,8 +274,8 @@ function ShopHudController.init()
 
 	local chaosQuickBtn = Instance.new("TextButton")
 	chaosQuickBtn.Name = "ChaosHostBtn"
-	chaosQuickBtn.Position = UDim2.fromOffset(128, 66)
-	chaosQuickBtn.Size = UDim2.fromOffset(96, 28)
+	chaosQuickBtn.Position = UDim2.fromOffset(134, 66)
+	chaosQuickBtn.Size = UDim2.fromOffset(102, 28)
 	styleWin95Box(chaosQuickBtn, Color3.fromHex("#FFD6D6"), 2)
 	chaosQuickBtn.Font = Enum.Font.GothamBlack
 	chaosQuickBtn.TextSize = 11
@@ -594,10 +605,31 @@ function ShopHudController.init()
 	end
 
 	local function rebuildShopContents()
+		isZh = (ClientState.locale == "zh-HK")
 		local bucks = ClientState.shop.paycheckBucks
 		shopToggleBtn.Text = if isZh then `商店 ${bucks}` else `SHOP ${bucks}`
 		balanceBadge.Text = `${bucks}`
 		statusBanner.Text = `  {ClientState.shopStatusMessage}`
+
+		titleLbl.Text = if isZh
+			then "PAYCHECK.EXE — 福利部 · 任務獎章 · AI 主持"
+			else "PAYCHECK.EXE — SHOP, CHALLENGES, BADGES & HOST"
+		footerNote.Text = if isZh
+			then "純外觀裝飾 · 按 [✕] / [關閉] / 空白背景 / [Q] 即可關閉選單"
+			else "100% Cosmetic · Click [✕], [CLOSE], outside backdrop, or [Q] to close"
+		footerCloseBtn.Text = if isZh then "✕ 關閉選單" else "✕ CLOSE"
+		emoteTitle.Text = if isZh then "扮工動作選單" else "OFFICE EMOTES [G]"
+		emoteToggleBtn.Text = if isZh then "扮工動作 [G]" else "EMOTE [G]"
+		chaosQuickBtn.Text = if isZh then "混亂 · AI" else "CHAOS / AI"
+		startSoloBtn.Text = if isZh then "🏃 單人" else "🏃 SOLO"
+		startBotsBtn.Text = if isZh then "▶ 8人AI" else "▶ 8-BOTS"
+
+		for _, td in ipairs(tabDefs) do
+			local tb = tabButtons[td.id]
+			if tb then
+				tb.Text = if isZh then td.zh else td.en
+			end
+		end
 
 		local isErr = string.sub(ClientState.shopStatusMessage, 1, 3) == "✕"
 			or string.find(ClientState.shopStatusMessage, "Need ") ~= nil
@@ -955,6 +987,13 @@ function ShopHudController.init()
 		Remotes.Reliable("MatchControlReq"):FireServer("StartNow")
 	end)
 
+	bindButton(startSoloBtn, function()
+		ClientState.shopWindowOpen = false
+		emoteMenuOpen = false
+		AudioLightingController.playUiSfx("start")
+		Remotes.Reliable("MatchControlReq"):FireServer("StartSolo")
+	end)
+
 	bindButton(startBotsBtn, function()
 		ClientState.shopWindowOpen = false
 		emoteMenuOpen = false
@@ -1034,7 +1073,11 @@ function ShopHudController.init()
 		end
 		local kc = input.KeyCode
 		if kc == Enum.KeyCode.Backspace or kc == Enum.KeyCode.Q or kc == Enum.KeyCode.ButtonB then
-			if ClientState.shopWindowOpen or emoteMenuOpen then
+			if ClientState.howToOpen then
+				ClientState.howToOpen = false
+				AudioLightingController.playUiSfx("uiClick")
+				return
+			elseif ClientState.shopWindowOpen or emoteMenuOpen then
 				closeAllShopMenus()
 				return
 			elseif ClientState.phase == "Podium" and not ClientState.podiumDismissed then
@@ -1051,7 +1094,8 @@ function ShopHudController.init()
 		end
 	end)
 
-	-- Live Frame Visibility & Portrait Scaling (no forced proximity re-open!)
+	-- Live Frame Visibility, Solo Shopping Timer Pause & Portrait Scaling (no forced proximity re-open!)
+	local lastSentShoppingOpen = false
 	RunService.RenderStepped:Connect(function()
 		local cam = workspace.CurrentCamera
 		if cam then
@@ -1073,9 +1117,24 @@ function ShopHudController.init()
 		emoteDropdown.Visible = showEmote
 		modalBackdrop.Visible = showShop or showEmote
 
+		if showShop ~= lastSentShoppingOpen then
+			lastSentShoppingOpen = showShop
+			Remotes.Reliable("MatchControlReq"):FireServer("SetShopping", if showShop then "open" else "closed")
+		end
+
 		local inPreShift = (ClientState.phase == "Intermission" or ClientState.phase == "Voting" or ClientState.phase == "Podium")
+		local canBots = ClientState.shop.canManageBots
+		local curZh = (ClientState.locale == "zh-HK")
 		startShiftBtn.Visible = inPreShift
-		startBotsBtn.Visible = inPreShift and ClientState.shop.canManageBots
+		startSoloBtn.Visible = inPreShift and canBots
+		startBotsBtn.Visible = inPreShift and canBots
+		if canBots then
+			startShiftBtn.Size = UDim2.fromOffset(82, 28)
+			startShiftBtn.Text = if curZh then "▶ 開波" else "▶ START"
+		else
+			startShiftBtn.Size = UDim2.fromOffset(236, 28)
+			startShiftBtn.Text = if curZh then "▶ 立即開波" else "▶ START SHIFT"
+		end
 
 		local activeHost = (ClientState.shop.queuedMutatorId ~= nil) or ClientState.shop.botFillEnabled
 		chaosQuickBtn.BackgroundColor3 = if activeHost then WIN_READY else Color3.fromHex("#FFD6D6")

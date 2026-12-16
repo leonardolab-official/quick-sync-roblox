@@ -58,9 +58,18 @@ local BLACKOUT_BRIGHTNESS = 0.52
 local AudioLightingController = {}
 
 local buses: { [AudioConfig.AudioBus]: SoundGroup } = {} :: any
+local busDefaultVolumes: { [AudioConfig.AudioBus]: number } = {
+	SFX = 1.0,
+	Foley = 0.92,
+	Ambience = 0.85,
+	UI = 0.95,
+	Music = 0.78,
+}
 local masterSfxEq: EqualizerSoundEffect? = nil
 local masterSfxReverb: ReverbSoundEffect? = nil
 local roomToneSound: Sound? = nil
+local musicTrackSound: Sound? = nil
+local currentMusicTrackId = ""
 
 local spatialPool: { PooledEmitter } = {}
 local uiPool: { { sound: Sound, eq: EqualizerSoundEffect, busyUntil: number } } = {}
@@ -77,6 +86,9 @@ local typingAccum = 0.0
 local heartbeatAccum = 0.0
 local puddleAudioAccum = 0.0
 local radioAudioAccum = 0.0
+local grooveNoteAccum = 0.0
+local grooveNoteIdx = 1
+local GROOVE_NOTES = { 0.84, 1.00, 1.12, 1.00, 1.26, 1.12, 0.94, 1.00 }
 local lastCountdownWholeSec: number? = nil
 local mutedDefaultRunningForChar: Model? = nil
 
@@ -92,6 +104,22 @@ local function getOrCreateSoundGroup(name: string, defaultVol: number): SoundGro
 	return sg
 end
 
+function AudioLightingController.setMuted(muted: boolean)
+	ClientState.audioMuted = muted
+	for busKey, sg in pairs(buses) do
+		sg.Volume = if muted then 0.0 else (busDefaultVolumes[busKey] or 0.9)
+	end
+end
+
+function AudioLightingController.toggleMute(): boolean
+	local nextMuted = not ClientState.audioMuted
+	AudioLightingController.setMuted(nextMuted)
+	if not nextMuted then
+		AudioLightingController.playUiSfx("uiClick")
+	end
+	return nextMuted
+end
+
 local function setupSoundServiceAndBuses()
 	pcall(function()
 		SoundService.DistanceFactor = AudioConfig.DistanceFactor
@@ -100,15 +128,17 @@ local function setupSoundServiceAndBuses()
 		SoundService.RespectFilteringEnabled = true
 	end)
 
-	local sfxGroup = getOrCreateSoundGroup("QS_MasterSFX", 1.0)
-	local foleyGroup = getOrCreateSoundGroup("QS_Foley", 0.92)
-	local ambGroup = getOrCreateSoundGroup("QS_Ambience", 0.85)
-	local uiGroup = getOrCreateSoundGroup("QS_UI", 0.95)
+	local sfxGroup = getOrCreateSoundGroup("QS_MasterSFX", busDefaultVolumes.SFX)
+	local foleyGroup = getOrCreateSoundGroup("QS_Foley", busDefaultVolumes.Foley)
+	local ambGroup = getOrCreateSoundGroup("QS_Ambience", busDefaultVolumes.Ambience)
+	local uiGroup = getOrCreateSoundGroup("QS_UI", busDefaultVolumes.UI)
+	local musicGroup = getOrCreateSoundGroup("QS_Music", busDefaultVolumes.Music)
 
 	buses.SFX = sfxGroup
 	buses.Foley = foleyGroup
 	buses.Ambience = ambGroup
 	buses.UI = uiGroup
+	buses.Music = musicGroup
 
 	local eq = sfxGroup:FindFirstChild("QS_DynamicMixEQ")
 	if not (eq and eq:IsA("EqualizerSoundEffect")) then
@@ -165,7 +195,7 @@ local function setupSoundServiceAndBuses()
 		})
 	end
 
-	-- Pre-allocate 10 2D UI / Ambience Sound slots
+	-- Pre-allocate 10 2D UI / Ambience / Music Sound slots
 	for i = 1, 10 do
 		local snd = Instance.new("Sound")
 		snd.Name = `QS_2DSound_{i}`
@@ -183,7 +213,7 @@ local function setupSoundServiceAndBuses()
 		})
 	end
 
-	-- Optional 90s HVAC / Fluorescent Room-Tone Loop (active whenever rbxassetid is supplied in AudioConfig)
+	-- 90s HVAC / Fluorescent Room-Tone Loop (sculpted low hum out-of-the-box + optional rbxassetid override)
 	local rtSpec = AudioConfig.Cues.officeRoomTone
 	local rtAsset = AudioConfig.resolveAssetId(rtSpec)
 	if rtAsset ~= "" then
@@ -194,10 +224,25 @@ local function setupSoundServiceAndBuses()
 		rt.PlaybackSpeed = rtSpec.pitch
 		rt.Looped = true
 		rt.SoundGroup = ambGroup
+		if rtSpec.eq then
+			local rtEq = Instance.new("EqualizerSoundEffect")
+			rtEq.LowGain = rtSpec.eq.lowGain
+			rtEq.MidGain = rtSpec.eq.midGain
+			rtEq.HighGain = rtSpec.eq.highGain
+			rtEq.Parent = rt
+		end
 		rt.Parent = SoundService
 		rt:Play()
 		roomToneSound = rt
 	end
+
+	local mt = Instance.new("Sound")
+	mt.Name = "QS_BackgroundMusic"
+	mt.Looped = true
+	mt.Volume = 0.28
+	mt.SoundGroup = musicGroup
+	mt.Parent = SoundService
+	musicTrackSound = mt
 
 	-- Async warm-up preload so first mug shatter / victory fanfare has zero disk hitch
 	task.spawn(function()
@@ -662,6 +707,48 @@ function AudioLightingController.init()
 			else
 				footstepAccum = 0.22
 			end
+		end
+
+		-- 7. Dynamic Background Music & Procedural 18:00 Stealth Bassline Groove (QS_Music Bus)
+		local tracks = AudioConfig.MusicTracks
+		local desiredTrack = ""
+		if inRace then
+			if ClientState.lastElevatorLeft ~= nil and tracks.lastElevatorPanic ~= "" then
+				desiredTrack = tracks.lastElevatorPanic
+			elseif tracks.raceSneakGroove ~= "" then
+				desiredTrack = tracks.raceSneakGroove
+			end
+		elseif tracks.lobbyElevatorJazz ~= "" then
+			desiredTrack = tracks.lobbyElevatorJazz
+		end
+
+		if musicTrackSound then
+			if desiredTrack ~= currentMusicTrackId then
+				currentMusicTrackId = desiredTrack
+				musicTrackSound:Stop()
+				if desiredTrack ~= "" then
+					musicTrackSound.SoundId = desiredTrack
+					musicTrackSound:Play()
+				end
+			end
+		end
+
+		-- Zero-asset procedural stealth bassline fallback during active shifts when no rbxassetid track is set!
+		if inRace and desiredTrack == "" then
+			local beatInterval = if ClientState.lastElevatorLeft ~= nil then 0.38 else 0.56
+			grooveNoteAccum += dt
+			if grooveNoteAccum >= beatInterval then
+				grooveNoteAccum = 0.0
+				local noteSpec = AudioConfig.Cues.sneakGrooveNote
+				if noteSpec then
+					local pitchMul = GROOVE_NOTES[grooveNoteIdx] or 1.0
+					grooveNoteIdx = (grooveNoteIdx % #GROOVE_NOTES) + 1
+					local volMul = if ClientState.isCrouched then 0.72 else 1.0
+					playSingle2DPulse(noteSpec, pitchMul, volMul)
+				end
+			end
+		else
+			grooveNoteAccum = 0.25
 		end
 	end)
 end

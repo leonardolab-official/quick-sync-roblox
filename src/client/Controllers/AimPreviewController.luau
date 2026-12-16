@@ -32,6 +32,32 @@ local currentAimDirZ = -1.0
 local previewFolder: Folder
 local dotParts: { Part } = {}
 local landingRing: Part
+local aimHintGui: BillboardGui
+local aimHintLabel: TextLabel
+
+local function forEachRivalRoot(callback: (hrp: BasePart) -> boolean)
+	for _, other in ipairs(Players:GetPlayers()) do
+		if other ~= LocalPlayer and other.Character then
+			local oHrp = other.Character:FindFirstChild("HumanoidRootPart")
+			if oHrp and oHrp:IsA("BasePart") and oHrp.Position.Z > 1.0 then
+				if callback(oHrp) then
+					return
+				end
+			end
+		end
+	end
+	local botFolder = workspace:FindFirstChild("QS_BotRacers")
+	if botFolder then
+		for _, botModel in ipairs(botFolder:GetChildren()) do
+			local bHrp = botModel:FindFirstChild("HumanoidRootPart")
+			if bHrp and bHrp:IsA("BasePart") and bHrp.Position.Z > 1.0 then
+				if callback(bHrp) then
+					return
+				end
+			end
+		end
+	end
+end
 
 local function initVisuals()
 	previewFolder = Instance.new("Folder")
@@ -70,6 +96,27 @@ local function initVisuals()
 	landingRing.Size = Vector3.new(0.08, 7.6, 7.6)
 	landingRing.Position = PARKED_POS
 	landingRing.Parent = previewFolder
+
+	aimHintGui = Instance.new("BillboardGui")
+	aimHintGui.Name = "ThrowAimHint"
+	aimHintGui.Size = UDim2.fromOffset(118, 22)
+	aimHintGui.StudsOffset = Vector3.new(0, 1.35, 0)
+	aimHintGui.AlwaysOnTop = true
+	aimHintGui.MaxDistance = 85
+	aimHintGui.Enabled = false
+	aimHintGui.Parent = landingRing
+
+	aimHintLabel = Instance.new("TextLabel")
+	aimHintLabel.Size = UDim2.fromScale(1, 1)
+	aimHintLabel.BackgroundColor3 = Color3.fromHex("#12161C")
+	aimHintLabel.BackgroundTransparency = 0.2
+	aimHintLabel.BorderSizePixel = 0
+	aimHintLabel.Font = Enum.Font.GothamBlack
+	aimHintLabel.TextSize = 10
+	aimHintLabel.TextColor3 = Color3.fromHex("#FFE14A")
+	aimHintLabel.Text = "[CLICK / F] THROW"
+	aimHintLabel.Parent = aimHintGui
+	Instance.new("UICorner", aimHintLabel).CornerRadius = UDim.new(0, 5)
 end
 
 local function hidePreview()
@@ -82,6 +129,9 @@ local function hidePreview()
 	if landingRing.Transparency < 1 then
 		landingRing.Transparency = 1
 		landingRing.Position = PARKED_POS
+	end
+	if aimHintGui.Enabled then
+		aimHintGui.Enabled = false
 	end
 end
 
@@ -115,7 +165,7 @@ local function computeDesiredAim(myX: number, myZ: number, hrpLook: Vector3, max
 		end
 	end
 
-	-- Touch / Gamepad: default to character look direction + soft magnetic lock onto forward rivals!
+	-- Touch / Gamepad: default to character look direction + soft magnetic lock onto forward rivals (humans + AI bots)!
 	local fwdX = hrpLook.X
 	local fwdZ = hrpLook.Z
 	local fMag = math.hypot(fwdX, fwdZ)
@@ -128,24 +178,20 @@ local function computeDesiredAim(myX: number, myZ: number, hrpLook: Vector3, max
 
 	local bestLockX, bestLockZ = fwdX, fwdZ
 	local bestDot = math.cos(math.rad(30)) -- 30° magnetic soft-lock cone
-	for _, other in ipairs(Players:GetPlayers()) do
-		if other ~= LocalPlayer and other.Character then
-			local oHrp = other.Character:FindFirstChild("HumanoidRootPart")
-			if oHrp and oHrp:IsA("BasePart") and oHrp.Position.Z > 1.0 then
-				local dx = oHrp.Position.X - myX
-				local dz = oHrp.Position.Z - myZ
-				local d = math.hypot(dx, dz)
-				if d > 1.5 and d <= maxThrowDist + 2.5 then
-					local nx, nz = dx / d, dz / d
-					local dot = nx * fwdX + nz * fwdZ
-					if dot > bestDot then
-						bestDot = dot
-						bestLockX, bestLockZ = nx, nz
-					end
-				end
+	forEachRivalRoot(function(oHrp: BasePart): boolean
+		local dx = oHrp.Position.X - myX
+		local dz = oHrp.Position.Z - myZ
+		local d = math.hypot(dx, dz)
+		if d > 1.5 and d <= maxThrowDist + 2.5 then
+			local nx, nz = dx / d, dz / d
+			local dot = nx * fwdX + nz * fwdZ
+			if dot > bestDot then
+				bestDot = dot
+				bestLockX, bestLockZ = nx, nz
 			end
 		end
-	end
+		return false
+	end)
 
 	return bestLockX, bestLockZ
 end
@@ -182,19 +228,15 @@ function AimPreviewController.init()
 		local solids = MapSolids.getSolids(if lvl then lvl.carts else nil)
 		local tx, tz = InteractPriority.computeThrowTarget(myX, myZ, dirX, dirZ, spec.throwDist, solids)
 
-		-- Highlight splash ring red/gold if any rival racer is inside the splash forgiveness zone!
+		-- Highlight splash ring red/gold if any rival racer (human or AI bot) is inside the splash forgiveness zone!
 		local rivalInSplash = false
-		for _, other in ipairs(Players:GetPlayers()) do
-			if other ~= LocalPlayer and other.Character then
-				local oHrp = other.Character:FindFirstChild("HumanoidRootPart")
-				if oHrp and oHrp:IsA("BasePart") and oHrp.Position.Z > 1.0 then
-					if math.hypot(oHrp.Position.X - tx, oHrp.Position.Z - tz) <= spec.splashRadius then
-						rivalInSplash = true
-						break
-					end
-				end
+		forEachRivalRoot(function(oHrp: BasePart): boolean
+			if math.hypot(oHrp.Position.X - tx, oHrp.Position.Z - tz) <= spec.splashRadius then
+				rivalInSplash = true
+				return true
 			end
-		end
+			return false
+		end)
 
 		local arcColor = if rivalInSplash then Color3.fromHex("#FF5A4A") else Color3.fromHex("#FFE14A")
 		for i = 1, ARC_DOTS do
@@ -213,6 +255,15 @@ function AimPreviewController.init()
 		landingRing.Transparency = if rivalInSplash then 0.38 else 0.62
 		landingRing.Size = Vector3.new(0.08, diam, diam)
 		landingRing.CFrame = CFrame.new(tx, 0.08, tz) * CFrame.Angles(0, 0, math.rad(90))
+
+		local isZh = (ClientState.locale == "zh-HK")
+		if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+			aimHintLabel.Text = if isZh then "撳 [掟出]" else "TAP [THROW]"
+		else
+			aimHintLabel.Text = if isZh then "[左鍵 / F] 掟出" else "[CLICK / F] THROW"
+		end
+		aimHintLabel.TextColor3 = arcColor
+		aimHintGui.Enabled = true
 	end)
 end
 

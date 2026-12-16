@@ -17,6 +17,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local InteractPriority = require(Shared.Core.InteractPriority)
+local Localization = require(Shared.Core.Localization)
 local Remotes = require(Shared.Core.Remotes)
 
 local AimPreviewController = require(script.Parent.AimPreviewController)
@@ -40,11 +41,30 @@ local function suppressMobileJumpButton()
 	end
 end
 
+local function isPointerOverGuiButton(): boolean
+	local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if not playerGui then
+		return false
+	end
+	local mLoc = UserInputService:GetMouseLocation()
+	local inset = GuiService:GetGuiInset()
+	for _, pt in ipairs({ Vector2.new(mLoc.X, mLoc.Y), Vector2.new(mLoc.X - inset.X, mLoc.Y - inset.Y) }) do
+		local ok, objs = pcall(function()
+			return playerGui:GetGuiObjectsAtPosition(pt.X, pt.Y)
+		end)
+		if ok and objs then
+			for _, obj in ipairs(objs) do
+				if obj:IsA("GuiButton") and obj.Visible then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
 function InputController.triggerCrouchToggle()
-	if not ClientState.isActiveRacer or ClientState.isEscaped then
-		-- Allow crouching in Break Room Practice Corner too!
-		ClientState.isCrouched = not ClientState.isCrouched
-		AudioLightingController.playUiSfx("crouch")
+	if ClientState.isActiveRacer and ClientState.isEscaped then
 		return
 	end
 	if ClientState.detentionLeft > 0 or ClientState.socialHoldLeft > 0 or ClientState.stunLeft > 0 then
@@ -53,6 +73,7 @@ function InputController.triggerCrouchToggle()
 	local nextState = not ClientState.isCrouched
 	ClientState.isCrouched = nextState
 	AudioLightingController.playUiSfx("crouch")
+	-- Always sync to server so Break Room Intern Bob practice crouch gets real 10 studs/s speed & cover detection!
 	Remotes.Reliable("RequestCrouch"):FireServer(nextState)
 end
 
@@ -68,6 +89,19 @@ function InputController.triggerInteract()
 		return
 	end
 	Remotes.Reliable("RequestInteract"):FireServer(prompt.kind, prompt.targetId)
+end
+
+function InputController.triggerDropItem()
+	if not ClientState.isActiveRacer or ClientState.isEscaped or not ClientState.heldItemId then
+		return
+	end
+	if ClientState.detentionLeft > 0 or ClientState.socialHoldLeft > 0 or ClientState.stunLeft > 0 then
+		return
+	end
+	AudioLightingController.playUiSfx("uiClick")
+	local loc = Localization.getTable(ClientState.locale)
+	ClientState.pushToast(loc.ui.itemDropped, 2.0)
+	Remotes.Reliable("RequestInteract"):FireServer("drop", "held")
 end
 
 function InputController.triggerThrow()
@@ -100,7 +134,7 @@ function InputController.init()
 		end
 
 		if kc == Enum.KeyCode.LeftShift or kc == Enum.KeyCode.RightShift or kc == Enum.KeyCode.C or kc == Enum.KeyCode.ButtonB or kc == Enum.KeyCode.ButtonL2 then
-			if not UserInputService:GetFocusedTextBox() then
+			if not UserInputService:GetFocusedTextBox() and not ClientState.shopWindowOpen and not ClientState.howToOpen then
 				InputController.triggerCrouchToggle()
 			end
 			return
@@ -112,8 +146,22 @@ function InputController.init()
 
 		if kc == Enum.KeyCode.E or kc == Enum.KeyCode.ButtonX then
 			InputController.triggerInteract()
+		elseif
+			(kc == Enum.KeyCode.Q or uit == Enum.UserInputType.MouseButton2)
+			and not ClientState.shopWindowOpen
+			and not ClientState.howToOpen
+			and ClientState.phase ~= "Podium"
+			and ClientState.heldItemId ~= nil
+		then
+			InputController.triggerDropItem()
 		elseif kc == Enum.KeyCode.F or kc == Enum.KeyCode.ButtonR2 or uit == Enum.UserInputType.MouseButton1 then
-			if ClientState.heldItemId ~= nil and not GuiService.MenuIsOpen then
+			if
+				ClientState.heldItemId ~= nil
+				and not GuiService.MenuIsOpen
+				and not ClientState.shopWindowOpen
+				and not ClientState.howToOpen
+				and (uit ~= Enum.UserInputType.MouseButton1 or not isPointerOverGuiButton())
+			then
 				InputController.triggerThrow()
 			end
 		end

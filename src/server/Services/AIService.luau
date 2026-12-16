@@ -6,6 +6,7 @@
 	Quick Sync Detention, Interactive Social Hold, and 10-byte `buffer` snapshot replication.
 ]]
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -696,9 +697,11 @@ local function checkLureSabotageCredit(actor: ActorRuntime, caughtVictim: Object
 	end
 	local instigator = ObjectiveService.getRacerByUserId(instigatorId)
 	if instigator then
-		local loc = Localization.getTable("en")
-		local msg = Localization.format(loc.sabotage.luredOnto, instigator.displayName, actor.spec.nameEn, caughtVictim.displayName)
-		SabotageService.creditSabotage(instigator.userId, instigator.displayName, caughtVictim.userId, caughtVictim.displayName, msg)
+		local locEn = Localization.getTable("en")
+		local locZh = Localization.getTable("zh-HK")
+		local msgEn = Localization.format(locEn.sabotage.luredOnto, instigator.displayName, actor.spec.nameEn, caughtVictim.displayName)
+		local msgZh = Localization.format(locZh.sabotage.luredOnto, instigator.displayName, actor.spec.nameZh, caughtVictim.displayName)
+		SabotageService.creditSabotage(instigator.userId, instigator.displayName, caughtVictim.userId, caughtVictim.displayName, msgEn, msgZh)
 	end
 end
 
@@ -871,8 +874,15 @@ function AIService.step(dt: number, elapsedSec: number)
 			continue
 		end
 
-		-- Break Room Lobby Training Bear (FTUE Practice Corner)
+		-- Break Room Lobby Training Bear (FTUE Practice Corner — live sofa stealth feedback!)
 		if a.role == "trainer" then
+			if a.chatCooldown > 0 then
+				a.chatCooldown = math.max(0, a.chatCooldown - dt)
+			end
+			if a.markTimer > 0 then
+				a.markTimer = math.max(0, a.markTimer - dt)
+			end
+
 			local wp = a.waypoints[((a.wi - 1) % #a.waypoints) + 1]
 			if wp then
 				if a.pause > 0 then
@@ -887,6 +897,57 @@ function AIService.step(dt: number, elapsedSec: number)
 						a.pause = wp.pause
 						a.wi = (a.wi % #a.waypoints) + 1
 					end
+				end
+			end
+
+			local practiceSolids = { OfficeLayoutConfig.toSolidBox(OfficeLayoutConfig.Lobby.practiceSofa) }
+			local spottedInLobby = false
+			local hiddenBehindSofa = false
+			for _, p in ipairs(Players:GetPlayers()) do
+				local char = p.Character
+				local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+				if char and hrp and hrp:IsA("BasePart") then
+					local px, pz = hrp.Position.X, hrp.Position.Z
+					if px >= 88.0 and px <= 120.0 and pz >= -36.0 and pz <= -10.5 then
+						local isCrouched = (char:GetAttribute("QS_LobbyCrouch") == true)
+						local dx = px - a.x
+						local dz = pz - a.z
+						local dist = math.hypot(dx, dz)
+						if dist <= a.spec.visionRange then
+							local ang = math.atan2(dx, dz)
+							if math.abs(VisionMath.wrapAngle(ang - a.angle)) <= a.spec.fov then
+								local hitDist = VisionMath.castVisionRay(
+									a.x,
+									a.z,
+									ang,
+									a.spec.visionRange,
+									isCrouched,
+									false,
+									practiceSolids
+								)
+								if dist <= hitDist + 0.6 then
+									spottedInLobby = true
+								elseif isCrouched and pz < -20.2 and px >= 96.0 and px <= 112.0 then
+									hiddenBehindSofa = true
+								end
+							end
+						end
+					end
+				end
+			end
+
+			if spottedInLobby then
+				a.state = "chase"
+				a.markTimer = 1.2
+				if a.chatCooldown <= 0 then
+					a.chatCooldown = 3.8
+					emitSpeech("trainer", "trainerSpot", 2.8)
+				end
+			else
+				a.state = "patrol"
+				if hiddenBehindSofa and a.chatCooldown <= 0 then
+					a.chatCooldown = 5.0
+					emitSpeech("trainer", "trainerHide", 3.2)
 				end
 			end
 			continue
@@ -994,8 +1055,10 @@ function AIService.step(dt: number, elapsedSec: number)
 				AIService.alertBossTo(bestCandidate.x, bestCandidate.z, "bossSpot")
 
 				local loc = Localization.getTable("en")
+				local locZh = Localization.getTable("zh-HK")
 				Remotes.Reliable("SabotageFeed"):FireAllClients({
 					message = Localization.format(loc.toasts.adaExposed, bestCandidate.displayName),
+					messageZh = Localization.format(locZh.toasts.adaExposed, bestCandidate.displayName),
 					actorUserId = 0,
 					victimUserId = bestCandidate.userId,
 					bucksAwarded = 0,

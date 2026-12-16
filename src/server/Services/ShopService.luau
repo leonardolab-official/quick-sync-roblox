@@ -49,7 +49,7 @@ function ShopService.canHostChaos(player: Player): boolean
 end
 
 function ShopService.canManageBots(player: Player): boolean
-	return RunService:IsStudio() or ShopService.canHostChaos(player)
+	return RunService:IsStudio() or #Players:GetPlayers() <= 1 or ShopService.canHostChaos(player)
 end
 
 function ShopService.consumeQueuedChaosMutator(): string?

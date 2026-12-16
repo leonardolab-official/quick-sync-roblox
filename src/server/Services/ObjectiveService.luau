@@ -461,6 +461,18 @@ function ObjectiveService.tryCompleteObjective(racer: RacerEntry): boolean
 	return true
 end
 
+function ObjectiveService.getRaceCounts(): (number, number)
+	local escapedCount = 0
+	local totalCount = 0
+	for _, r in pairs(activeRacers) do
+		totalCount += 1
+		if r.escaped then
+			escapedCount += 1
+		end
+	end
+	return escapedCount, totalCount
+end
+
 function ObjectiveService.setCrouchByUserId(userId: number, wantCrouch: boolean)
 	local racer = activeRacers[userId]
 	if not racer or racer.escaped then
@@ -483,7 +495,24 @@ function ObjectiveService.setCrouchByUserId(userId: number, wantCrouch: boolean)
 end
 
 function ObjectiveService.setCrouch(player: Player, wantCrouch: boolean)
-	ObjectiveService.setCrouchByUserId(player.UserId, wantCrouch)
+	local racer = activeRacers[player.UserId]
+	if racer and not racer.escaped then
+		ObjectiveService.setCrouchByUserId(player.UserId, wantCrouch)
+		return
+	end
+	-- Break Room Lobby / Practice Corner real crouch speed & posture sync!
+	local char = player.Character
+	if not char then
+		return
+	end
+	local crouched = (wantCrouch == true)
+	char:SetAttribute("QS_LobbyCrouch", crouched)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.WalkSpeed = if crouched then GameConfig.CrouchSpeed else GameConfig.WalkSpeed
+		hum.HipHeight = if crouched then math.max(0.65, 2.0 + GameConfig.CrouchHipHeightOffset) else 2.0
+	end
+	Remotes.Reliable("PlayerStatusSync"):FireAllClients(player.UserId, "Crouch", 0, crouched)
 end
 
 local function updateLeaderBountyGlow()
@@ -715,14 +744,12 @@ function ObjectiveService.stepRacers(dt: number, matchClockSec: number)
 					-- Bounce gently back inside Lobby and remind player of their task
 					ObjectiveService.teleportRacer(r, r.x, 3.0, ez.maxZ + 2.2, 0)
 					if r.player then
-						local loc = Localization.getTable("en")
-						Remotes.Reliable("PlayerStatusSync"):FireClient(
-							r.player,
-							r.userId,
-							"NeedTaskToast",
-							0,
-							Localization.format(loc.toasts.needTask, r.assignedStation.promptEn)
-						)
+						local locEn = Localization.getTable("en")
+						local locZh = Localization.getTable("zh-HK")
+						Remotes.Reliable("PlayerStatusSync"):FireClient(r.player, r.userId, "NeedTaskToast", 0, {
+							en = Localization.format(locEn.toasts.needTask, r.assignedStation.promptEn),
+							zh = Localization.format(locZh.toasts.needTask, r.assignedStation.promptZh),
+						})
 					end
 				else
 					r.escaped = true

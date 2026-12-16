@@ -68,11 +68,29 @@ local ClientState = {
 
 	isCrouched = false,
 	detentionLeft = 0.0,
+	detentionTotal = 4.3,
 	inDeskLecture = false,
 	socialHoldLeft = 0.0,
+	socialHoldTotal = 2.5,
 	stunLeft = 0.0,
+	stunTotal = 1.6,
 	stickySlowLeft = 0.0,
+	stickySlowTotal = 3.5,
 	shieldLeft = 0.0,
+	shieldTotal = 2.5,
+
+	-- Live Match & Lobby UX Counters
+	escapedCount = 0,
+	totalRacers = 0,
+	podiumReadyCount = 0,
+	podiumTotalHumans = 1,
+	shoppingPaused = false,
+	isAfkBenched = false,
+
+	-- Local Preferences & Modal Flags
+	audioMuted = false,
+	howToOpen = false,
+	minimapCollapsed = false,
 
 	-- Replicated World Sandbox
 	propCooldowns = {} :: { [string]: number },

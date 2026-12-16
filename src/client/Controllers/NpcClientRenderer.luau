@@ -63,6 +63,96 @@ local spillPartsPool: { Part } = {}
 local npcFolder: Folder
 local fxFolder: Folder
 local waterPuddlePart: Part
+local exitBeaconPart: Part
+local exitBeaconGui: BillboardGui
+local exitBeaconPill: TextLabel
+
+local stunUntilByUser: { [number]: number } = {}
+local shieldUntilByUser: { [number]: number } = {}
+local starTriosByUser: { [number]: { Part } } = {}
+
+local PROP_SHORT_EN: { [string]: string } = {
+	copier = "🖨 COPIER",
+	microwave = "🔔 MICROWAVE",
+	blinds = "🪟 BLINDS",
+	toilet = "💦 WC FLOOD",
+	power = "⚡ BLACKOUT",
+	phone = "☎ PHONE",
+}
+local PROP_SHORT_ZH: { [string]: string } = {
+	copier = "🖨 影印機",
+	microwave = "🔔 微波爐",
+	blinds = "🪟 老細簾",
+	toilet = "💦 爆水喉",
+	power = "⚡ 熄總掣",
+	phone = "☎ 電話",
+}
+local PICKUP_SHORT_EN: { [string]: string } = {
+	cup = "☕ MUG",
+	can = "🥫 SODA",
+	stapler = "📎 STAPLER",
+}
+local PICKUP_SHORT_ZH: { [string]: string } = {
+	cup = "☕ 咖啡杯",
+	can = "🥫 汽水罐",
+	stapler = "📎 釘書機",
+}
+
+local function ensureMicroTag(adornee: BasePart, tagName: string, offsetY: number, bgHex: string, fgHex: string): (BillboardGui, TextLabel)
+	local existing = adornee:FindFirstChild(tagName)
+	if existing and existing:IsA("BillboardGui") then
+		local lbl = existing:FindFirstChild("TagLabel")
+		if lbl and lbl:IsA("TextLabel") then
+			return existing, lbl
+		end
+	end
+	local bb = Instance.new("BillboardGui")
+	bb.Name = tagName
+	bb.Size = UDim2.fromOffset(92, 20)
+	bb.StudsOffset = Vector3.new(0, offsetY, 0)
+	bb.AlwaysOnTop = false
+	bb.MaxDistance = 28
+	bb.Parent = adornee
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = "TagLabel"
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundColor3 = Color3.fromHex(bgHex)
+	lbl.BackgroundTransparency = 0.15
+	lbl.BorderSizePixel = 0
+	lbl.Font = Enum.Font.GothamBlack
+	lbl.TextSize = 10
+	lbl.TextColor3 = Color3.fromHex(fgHex)
+	lbl.Parent = bb
+	Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 5)
+	return bb, lbl
+end
+
+local function getOrCreateStarTrio(userId: number): { Part }
+	local existing = starTriosByUser[userId]
+	if existing then
+		return existing
+	end
+	local trio: { Part } = {}
+	for i = 1, 3 do
+		local st = Instance.new("Part")
+		st.Name = `StunStar_{userId}_{i}`
+		st.Size = Vector3.new(0.36, 0.36, 0.36)
+		st.Anchored = true
+		st.CanCollide = false
+		st.CanQuery = false
+		st.CanTouch = false
+		st.CastShadow = false
+		st.Material = Enum.Material.Neon
+		st.Color = Color3.fromHex("#FFE14A")
+		st.Transparency = 1
+		st.Position = Vector3.new(0, -500, 0)
+		st.Parent = fxFolder
+		table.insert(trio, st)
+	end
+	starTriosByUser[userId] = trio
+	return trio
+end
 
 local function ensureContainers()
 	npcFolder = Instance.new("Folder")
@@ -86,6 +176,42 @@ local function ensureContainers()
 	waterPuddlePart.Transparency = 1
 	waterPuddlePart.Size = Vector3.new(0.08, 1, 1)
 	waterPuddlePart.Parent = fxFolder
+
+	-- Permanent Post-Task 3D Exit Beacon above SouthGlassExitMat (visible across ALL shifts once task is done!)
+	local ez = OfficeLayoutConfig.ExitZone
+	exitBeaconPart = Instance.new("Part")
+	exitBeaconPart.Name = "QS_ExitOpenBeaconAnchor"
+	exitBeaconPart.Size = Vector3.new(0.4, 0.4, 0.4)
+	exitBeaconPart.Transparency = 1
+	exitBeaconPart.Anchored = true
+	exitBeaconPart.CanCollide = false
+	exitBeaconPart.CanQuery = false
+	exitBeaconPart.CanTouch = false
+	exitBeaconPart.Position = Vector3.new(ez.x, 4.9, ez.z + 1.2)
+	exitBeaconPart.Parent = fxFolder
+
+	exitBeaconGui = Instance.new("BillboardGui")
+	exitBeaconGui.Name = "QS_ExitOpenBillboard"
+	exitBeaconGui.Size = UDim2.fromOffset(214, 36)
+	exitBeaconGui.StudsOffset = Vector3.new(0, 0, 0)
+	exitBeaconGui.AlwaysOnTop = true
+	exitBeaconGui.MaxDistance = 160
+	exitBeaconGui.Enabled = false
+	exitBeaconGui.Parent = exitBeaconPart
+
+	exitBeaconPill = Instance.new("TextLabel")
+	exitBeaconPill.Size = UDim2.fromScale(1, 1)
+	exitBeaconPill.BackgroundColor3 = Color3.fromHex("#27AE60")
+	exitBeaconPill.BorderSizePixel = 0
+	exitBeaconPill.Font = Enum.Font.GothamBlack
+	exitBeaconPill.TextSize = 12
+	exitBeaconPill.TextColor3 = Color3.new(1, 1, 1)
+	exitBeaconPill.Text = "▲ EXIT OPEN! CLOCK OUT HERE!"
+	exitBeaconPill.Parent = exitBeaconGui
+	Instance.new("UICorner", exitBeaconPill).CornerRadius = UDim.new(0, 8)
+	local exStroke = Instance.new("UIStroke", exitBeaconPill)
+	exStroke.Color = Color3.fromHex("#0A0A0A")
+	exStroke.Thickness = 2.2
 
 	-- Build all 10 named Cast Bear Rigs
 	local isZh = (ClientState.locale == "zh-HK")
@@ -298,10 +424,53 @@ function NpcClientRenderer.init()
 		end
 	)
 
+	-- Track 3D stun & Grace Shield durations across ALL human players and AI Coworker Bots!
+	Remotes.Reliable("PlayerStatusSync").OnClientEvent:Connect(
+		function(userId: number, statusType: string, dur: number, _extra: any)
+			local now = os.clock()
+			if statusType == "Stunned" or statusType == "PuddleSlip" then
+				stunUntilByUser[userId] = math.max(stunUntilByUser[userId] or 0, now + dur)
+				shieldUntilByUser[userId] = math.max(shieldUntilByUser[userId] or 0, now + GameConfig.PostHitImmunitySec)
+			elseif statusType == "StunEnd" then
+				stunUntilByUser[userId] = 0
+			elseif statusType == "StickySlow" then
+				shieldUntilByUser[userId] = math.max(shieldUntilByUser[userId] or 0, now + GameConfig.PostHitImmunitySec)
+			elseif statusType == "DetentionReleased" then
+				stunUntilByUser[userId] = 0
+				shieldUntilByUser[userId] = math.max(shieldUntilByUser[userId] or 0, now + dur)
+			elseif statusType == "Detained" or statusType == "Escaped" then
+				stunUntilByUser[userId] = 0
+				shieldUntilByUser[userId] = 0
+			end
+		end
+	)
+
 	RunService.RenderStepped:Connect(function(rawDt: number)
 		local dt = math.min(0.06, rawDt)
 		local now = os.clock()
 		local lerpAlpha = 1.0 - math.pow(0.0004, dt)
+		local isZh = (ClientState.locale == "zh-HK")
+		local loc = Localization.getTable(ClientState.locale)
+		local inRace = (
+			ClientState.phase == "Racing"
+			or ClientState.phase == "SoloTrial"
+			or ClientState.phase == "SeatedIntro"
+		)
+
+		-- Permanent Post-Task 3D Exit Beacon (active across ALL matches once personal task is complete!)
+		local showExitBeacon = inRace
+			and ClientState.isActiveRacer
+			and ClientState.objectiveDone
+			and (not ClientState.isEscaped)
+		exitBeaconGui.Enabled = showExitBeacon
+		if showExitBeacon then
+			exitBeaconPill.Text = loc.ui.exitOpenBeacon
+			local bob = math.sin(now * 5.0) * 0.42
+			exitBeaconGui.StudsOffset = Vector3.new(0, bob, 0)
+			exitBeaconPill.BackgroundColor3 = if math.floor(now * 4) % 2 == 0
+				then Color3.fromHex("#27AE60")
+				else Color3.fromHex("#2ECC71")
+		end
 
 		-- Local player XZ for distance culling & spot tension meter
 		local myX, myZ = 66.0, 44.0
@@ -395,19 +564,43 @@ function NpcClientRenderer.init()
 			ClientState.spotTension = math.max(0.0, ClientState.spotTension - dt * 1.6)
 		end
 
-		-- Animate Spinning Prop & Pickup Beacons + Assigned Personal Objective Ring
+		-- Animate Spinning Prop & Pickup Beacons + Short-Range 3D Micro-Tags + Assigned Objective Ring
 		for _, beacon in ipairs(CollectionService:GetTagged(GameConfig.Tags.Interactable)) do
 			if beacon:IsA("BasePart") then
 				local pid = beacon:GetAttribute("PropId")
 				local cd = if typeof(pid) == "string" then (ClientState.propCooldowns[pid] or 0) else 0
-				local pKind = beacon:GetAttribute("PropKind")
+				local pKind = tostring(beacon:GetAttribute("PropKind") or "")
 				local disabledPower = (pKind == "power" and ClientState.permanentBlackout)
 				local hideBlinds = (pKind == "blinds" and ClientState.blindsLeft > 0 and ClientState.blindsLockedLeft > 0)
+				local ready = (cd <= 0 and not disabledPower and not hideBlinds)
 
-				beacon.Transparency = if (cd <= 0 and not disabledPower and not hideBlinds) then 0.1 else 1.0
+				beacon.Transparency = if ready then 0.1 else 1.0
 				local baseY = (beacon:GetAttribute("BaseY") :: number?) or 5.6
 				beacon.CFrame = CFrame.new(beacon.Position.X, baseY + math.sin(now * 3.5) * 0.35, beacon.Position.Z)
 					* CFrame.Angles(math.rad(45), now * 1.9, math.rad(45))
+
+				local tagBb, tagLbl = ensureMicroTag(beacon, "QS_PropMicroTag", 1.1, "#12161C", "#FFE14A")
+				local shortMap = if isZh then PROP_SHORT_ZH else PROP_SHORT_EN
+				tagLbl.Text = shortMap[pKind] or string.upper(pKind)
+				tagBb.Enabled = inRace and ready
+			end
+		end
+
+		for _, pickupInst in ipairs(CollectionService:GetTagged(GameConfig.Tags.PickupNode)) do
+			if pickupInst:IsA("Model") then
+				local pickupId = tostring(pickupInst:GetAttribute("PickupId") or "")
+				local itemType = tostring(pickupInst:GetAttribute("ItemType") or "")
+				local anchorPart = pickupInst:FindFirstChild("Beacon")
+				if not (anchorPart and anchorPart:IsA("BasePart")) then
+					anchorPart = pickupInst.PrimaryPart
+				end
+				if anchorPart and anchorPart:IsA("BasePart") then
+					local available = (ClientState.availablePickups[pickupId] == true) and (anchorPart.Transparency < 0.95)
+					local tagBb, tagLbl = ensureMicroTag(anchorPart, "QS_PickupMicroTag", 1.05, "#FFFFE1", "#0A0A0A")
+					local shortMap = if isZh then PICKUP_SHORT_ZH else PICKUP_SHORT_EN
+					tagLbl.Text = shortMap[itemType] or string.upper(itemType)
+					tagBb.Enabled = inRace and available
+				end
 			end
 		end
 
@@ -446,7 +639,6 @@ function NpcClientRenderer.init()
 						taskPrompt = pp
 					end
 					if taskPrompt then
-						local isZh = (ClientState.locale == "zh-HK")
 						taskPrompt.ObjectText = if isZh then "收工手尾" else "18:00 TASK"
 						taskPrompt.ActionText = if isZh then stSpec.promptZh else stSpec.promptEn
 						taskPrompt.Enabled = true
@@ -479,7 +671,6 @@ function NpcClientRenderer.init()
 					if taskBill then
 						local pill = taskBill:FindFirstChild("TaskPill")
 						if pill and pill:IsA("TextLabel") then
-							local isZh = (ClientState.locale == "zh-HK")
 							pill.Text = `▼ {if isZh then stSpec.hudZh else stSpec.hudEn}`
 						end
 						taskBill.Enabled = true
@@ -493,6 +684,83 @@ function NpcClientRenderer.init()
 						taskBill.Enabled = false
 					end
 				end
+			end
+		end
+
+		-- 3D Character Status VFX (Orbiting Stun Stars + Cyan Grace Shield Highlight across all racers & bots)
+		local activeRacerModels: { [number]: Model } = {}
+		if inRace then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p.Character and p.Character.Parent then
+					activeRacerModels[p.UserId] = p.Character
+				end
+			end
+			local botFolder = workspace:FindFirstChild("QS_BotRacers")
+			if botFolder then
+				for _, bm in ipairs(botFolder:GetChildren()) do
+					if bm:IsA("Model") then
+						local bUid = bm:GetAttribute("BotUserId")
+						if typeof(bUid) == "number" then
+							activeRacerModels[bUid] = bm
+						end
+					end
+				end
+			end
+		else
+			table.clear(stunUntilByUser)
+			table.clear(shieldUntilByUser)
+		end
+
+		for uid, trio in pairs(starTriosByUser) do
+			local m = activeRacerModels[uid]
+			local stunEnd = stunUntilByUser[uid] or 0
+			local headPart = if m then (m:FindFirstChild("Head") or m:FindFirstChild("HumanoidRootPart")) else nil
+			if inRace and now < stunEnd and headPart and headPart:IsA("BasePart") and headPart.Position.Z > 0.5 then
+				local cx, cy, cz = headPart.Position.X, headPart.Position.Y + 1.25, headPart.Position.Z
+				for idx, star in ipairs(trio) do
+					local ang = now * 5.2 + (idx - 1) * ((math.pi * 2) / 3)
+					star.Transparency = 0.05
+					star.CFrame = CFrame.new(cx + math.cos(ang) * 1.15, cy + math.sin(now * 8 + idx) * 0.12, cz + math.sin(ang) * 1.15)
+						* CFrame.Angles(math.rad(45), ang, math.rad(45))
+				end
+			else
+				for _, star in ipairs(trio) do
+					if star.Transparency < 1 then
+						star.Transparency = 1
+						star.Position = Vector3.new(0, -500, 0)
+					end
+				end
+			end
+		end
+		-- Ensure newly stunned users have their star trio instantiated immediately
+		for uid, stunEnd in pairs(stunUntilByUser) do
+			if inRace and now < stunEnd and not starTriosByUser[uid] then
+				getOrCreateStarTrio(uid)
+			end
+		end
+
+		for uid, m in pairs(activeRacerModels) do
+			local shieldEnd = shieldUntilByUser[uid] or 0
+			local stunEnd = stunUntilByUser[uid] or 0
+			local wantShield = inRace and (now < shieldEnd) and (now >= stunEnd)
+			local hl = m:FindFirstChild("QS_GraceShieldVfx")
+			if wantShield then
+				if not (hl and hl:IsA("Highlight")) then
+					local newHl = Instance.new("Highlight")
+					newHl.Name = "QS_GraceShieldVfx"
+					newHl.DepthMode = Enum.HighlightDepthMode.Occluded
+					newHl.FillColor = Color3.fromHex("#5EC8FF")
+					newHl.OutlineColor = Color3.fromHex("#E6FBFF")
+					newHl.Parent = m
+					hl = newHl
+				end
+				if hl and hl:IsA("Highlight") then
+					hl.Enabled = true
+					hl.FillTransparency = 0.65 + math.sin(now * 9.0) * 0.12
+					hl.OutlineTransparency = 0.12
+				end
+			elseif hl and hl:IsA("Highlight") then
+				hl.Enabled = false
 			end
 		end
 

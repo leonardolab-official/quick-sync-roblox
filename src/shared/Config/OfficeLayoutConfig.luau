@@ -328,8 +328,8 @@ local LOBBY_SPEC = {
 	-- FTUE Stealth Practice Corner with a real 3.4-stud sofa & patrolling Training Bear (Audit Fix C2)
 	practiceSofa = box("lobby-practice-sofa", 104.0, -20.0, 11.0, 2.8, "low", 3.4, COLORS.Sofa),
 	trainingBearWaypoints = {
-		{ x = 98.0, z = -13.0, pause = 1.4, face = 0 },
-		{ x = 110.0, z = -13.0, pause = 1.4, face = 0 },
+		{ x = 98.0, z = -13.0, pause = 1.4, face = math.pi },
+		{ x = 110.0, z = -13.0, pause = 1.4, face = math.pi },
 	},
 }
 
